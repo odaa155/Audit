@@ -1,7 +1,10 @@
-// Accounts & clients: manage clients, link ad accounts to the selected client, browse connected platform accounts.
+// Accounts & clients: manage clients, add ad accounts to the selected client (from connected platforms or manually).
 import { api, busy, $, el, icon, slug, initial, platChip, PMAP, FX_DEFAULT, fillPlatSelect, fillCurSelect, toast, openDialog, closeDialog, confirmDialog, emptyState, notice } from "../lib.js";
 import { runSync } from "./performance.js";
 import { state, hooks, client, cur, guard, safe, isAdmin, callMcp, mcpErrorText } from "../store.js";
+
+const API_PLATS = ["meta", "tiktok", "snapchat"];
+let addTab = null; // current tab in the add-account dialog: a platform key or "manual"
 
 export function init() {
   fillPlatSelect($("mPlat")); for (const id of ["mCur", "newClientCur", "cCur"]) fillCurSelect($(id));
@@ -10,15 +13,18 @@ export function init() {
   $("newClientName").addEventListener("keydown", e => { if (e.key === "Enter") addClient(); });
   $("saveClient").addEventListener("click", saveClient);
   $("delClient").addEventListener("click", delClient);
-  $("openManual").addEventListener("click", () => { if (!client()) { toast("اختر عميلًا أولًا", "bad"); return; } openDialog("manualDlg"); });
+  $("openAddAcc").addEventListener("click", () => openAddAccount());
   $("addManualAcc").addEventListener("click", addManual);
+  for (const id of ["mId", "mName"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") addManual(); });
 }
 
 export function render() {
   const c = client();
   $("clientEdit").classList.toggle("hidden", !c);
+  $("alertCard").classList.toggle("hidden", !c);
+  $("linkedSection").classList.toggle("hidden", !c);
   const ncc = $("noClientCard"); ncc.classList.toggle("hidden", !!c || !state.loadedClients); ncc.innerHTML = "";
-  if (!c) ncc.append(emptyState("briefcase", "لا يوجد عملاء بعد", isAdmin() ? "أضف أول عميل، ثم اربط حساباته الإعلانية من الأسفل." : "لم يعيّن لك المدير أي عملاء بعد.",
+  if (!c) ncc.append(emptyState("briefcase", "لا يوجد عملاء بعد", isAdmin() ? "أضف أول عميل، ثم أضف حساباته الإعلانية." : "لم يعيّن لك المدير أي عملاء بعد.",
     isAdmin() ? el("button", { class: "btn-primary", type: "button", onclick: () => openDialog("clientDlg") }, icon("plus", "ic sm"), "إضافة عميل") : null));
   if (c) {
     $("clientAvatar").textContent = initial(c.name);
@@ -28,30 +34,39 @@ export function render() {
   }
   $("delClient").classList.toggle("hidden", !isAdmin());
   $("openAddClient").classList.toggle("hidden", !isAdmin());
-  $("linkedTitle").textContent = c ? `حسابات ${c.name}` : "حسابات العميل";
-  $("openManual").disabled = !c || !state.canWrite;
+  $("linkedTitle").textContent = c ? `الحسابات الإعلانية لـ ${c.name}` : "الحسابات الإعلانية للعميل";
+  $("openAddAcc").disabled = !c || !state.canWrite;
   // ربط الحسابات بالعملاء للمدير فقط؛ مسؤول الحملات يرى حسابات عملائه فقط
-  $("openManual").classList.toggle("hidden", !isAdmin());
+  $("openAddAcc").classList.toggle("hidden", !isAdmin());
   $("connSection").classList.toggle("hidden", !isAdmin());
 
   const t = $("linkedTbl"); t.innerHTML = "";
-  t.append(el("thead", {}, el("tr", {}, el("th", {}, "المنصة"), el("th", {}, "الحساب"), el("th", {}, "رقم الحساب"), el("th", {}, "العملة"), el("th", { class: "n" }, `التحويل لـ ${cur()}`), el("th", {}, "المصدر"), el("th", {}, ""))));
-  const tb = el("tbody");
   const accs = c?.accounts || [];
-  if (!c) tb.append(el("tr", {}, el("td", { colspan: 7, class: "muted-cell" }, "اختر عميلًا أو أضف عميلًا جديدًا أولًا.")));
-  else if (!accs.length) tb.append(el("tr", {}, el("td", { colspan: 7, class: "muted-cell" }, isAdmin() ? "لا توجد حسابات مربوطة بهذا العميل. اختر حساباته من المنصات بالأسفل أو أضف حسابًا يدويًا." : "لم يربط المدير أي حسابات بهذا العميل بعد.")));
-  accs.forEach((a, i) => {
-    const fx = el("input", { type: "number", step: "any", min: "0", value: a.fx ?? 1, "aria-label": "سعر التحويل", id: "fx_" + i, style: "width:110px;text-align:left", dir: "ltr" });
-    fx.disabled = !state.canWrite;
-    fx.addEventListener("change", () => updateAccount(i, { fx: +fx.value || 1 }));
-    const rm = el("button", { class: "btn-ghost btn-sm", type: "button", "aria-label": "إزالة الحساب" }, icon("x", "ic sm"), "إزالة");
-    rm.disabled = !state.canWrite; rm.addEventListener("click", () => removeAccount(i, a));
-    if (!isAdmin()) rm.classList.add("hidden");
-    tb.append(el("tr", {}, el("td", {}, platChip(a.platform)), el("td", {}, a.name || "-"), el("td", { class: "num" }, a.accountId), el("td", {}, a.currency || "-"), el("td", { class: "n" }, fx),
-      el("td", {}, a.via === "api" ? el("span", { class: "pill good" }, icon("link", "ic sm"), "مربوط بالمنصة") : el("span", { class: "pill plain" }, "يدوي")), el("td", {}, rm)));
-  });
-  t.append(tb);
+  if (c && !accs.length) {
+    // Empty: make the next step obvious instead of showing an empty table
+    t.append(el("tbody", {}, el("tr", {}, el("td", { class: "empty-cell" }, emptyState("link", "لا توجد حسابات إعلانية مربوطة بهذا العميل",
+      isAdmin() ? "أضف حسابات العميل من Meta أو TikTok أو Snapchat، أو أضف حسابًا يدويًا. أرقام هذه الحسابات فقط هي التي تظهر في تقاريره." : "لم يربط المدير أي حسابات بهذا العميل بعد.",
+      isAdmin() ? el("button", { class: "btn-primary", type: "button", disabled: !state.canWrite, onclick: () => openAddAccount() }, icon("plus", "ic sm"), "إضافة حساب إعلاني") : null)))));
+  } else {
+    t.append(el("thead", {}, el("tr", {}, el("th", {}, "المنصة"), el("th", {}, "الحساب"), el("th", { class: "n" }, `التحويل لـ ${cur()}`), el("th", {}, "المصدر"), el("th", {}, el("span", { class: "sr-only" }, "إجراءات")))));
+    const tb = el("tbody");
+    accs.forEach((a, i) => {
+      const fx = el("input", { type: "number", step: "any", min: "0", value: a.fx ?? 1, "aria-label": `سعر تحويل ${a.currency || ""} إلى ${cur()} لحساب ${a.name || a.accountId}`, id: "fx_" + i, style: "width:96px;text-align:left", dir: "ltr" });
+      fx.disabled = !state.canWrite;
+      fx.addEventListener("change", () => updateAccount(i, { fx: +fx.value || 1 }));
+      const rm = el("button", { class: "btn-ghost btn-sm", type: "button", "aria-label": `إزالة ${a.name || a.accountId} من العميل` }, icon("x", "ic sm"), "إزالة");
+      rm.disabled = !state.canWrite; rm.addEventListener("click", () => removeAccount(i, a));
+      if (!isAdmin()) rm.classList.add("hidden");
+      const sameCur = a.currency === cur();
+      tb.append(el("tr", {}, el("td", {}, platChip(a.platform)),
+        el("td", { class: "acc-cell" }, el("b", {}, a.name || "بدون اسم"), el("span", { class: "num" }, a.accountId + (a.currency ? " · " + a.currency : ""))),
+        el("td", { class: "n" }, sameCur && (a.fx ?? 1) === 1 ? el("span", { class: "muted small" }, "نفس العملة") : fx),
+        el("td", {}, a.via === "api" ? el("span", { class: "pill good" }, icon("link", "ic sm"), "مربوط بالمنصة") : el("span", { class: "pill plain" }, "يدوي")), el("td", { class: "end" }, rm)));
+    });
+    t.append(tb);
+  }
   renderConnectors();
+  if ($("addAccDlg").open) { if (!c) closeDialog("addAccDlg"); else refreshAddList(); }
   if (c && !$("alertRules").contains(document.activeElement)) renderAlertRules(c);
 }
 
@@ -103,73 +118,130 @@ function renderAlertRules(c) {
     el("div", { class: "actions" }, save, prev), preview);
 }
 
+// Connection status per platform. Picking accounts happens in the add-account dialog.
+function connState(key) {
+  const cs = (window.auditConn || {})[key], p = PMAP[key];
+  if (!cs || (cs.connected && !cs.expired)) return { ok: true, cs };
+  const pill = !cs.configured ? "غير مُعد" : cs.expired ? "انتهى الربط" : "غير مربوط";
+  const note = !cs.configured ? `ربط ${p.label} يحتاج إلى App ID وSecret من صفحة ربط المنصات.`
+    : !cs.isAdmin ? `يجب أن يربط المدير حساب ${p.label} أولًا.` : (cs.expired ? `صلاحية ربط ${p.label} انتهت. أعد الربط لتظهر الحسابات.` : `اربط حسابك على ${p.label} مرة واحدة، وستظهر هنا جميع الحسابات التي تملك صلاحية عليها.`);
+  const action = !cs.configured && cs.isAdmin ? el("a", { href: "#settings", class: "btn btn-sm" }, icon("sliders", "ic sm"), "افتح ربط المنصات")
+    : cs.configured && cs.isAdmin ? el("a", { href: "/api/connect/" + key, class: "btn btn-primary btn-sm" }, icon("link", "ic sm"), cs.expired ? "إعادة الربط" : `ربط ${p.label}`) : null;
+  return { ok: false, cs, pill, kind: cs.expired ? "bad" : "warn", note, action };
+}
+
 function renderConnectors() {
+  const c = client();
   for (const box of document.querySelectorAll(".conn")) {
-    const key = box.dataset.plat, p = PMAP[key], found = state.found[key];
+    const key = box.dataset.plat, p = PMAP[key], st = connState(key);
     box.innerHTML = "";
-    const cs = (window.auditConn || {})[key];
     const head = el("div", { class: "conn-head" }, el("h3", {}, platChip(key)));
     box.append(head);
-    if (cs && (!cs.connected || cs.expired)) {
-      const pillTxt = !cs.configured ? "غير مُعد" : cs.expired ? "انتهى الربط" : "غير مربوط";
-      head.append(el("span", { class: "pill " + (cs.expired ? "bad" : "warn") }, el("span", { class: "dot" }), pillTxt));
-      const note = !cs.configured ? `ربط ${p.label} يحتاج إلى App ID وSecret من صفحة ربط المنصات.`
-        : !cs.isAdmin ? `يجب أن يربط المدير حساب ${p.label} أولًا.` : (cs.expired ? `صلاحية ربط ${p.label} انتهت. أعد الربط.` : `اربط حسابك على ${p.label} مرة واحدة، وستظهر هنا جميع الحسابات التي تملك صلاحية عليها.`);
-      box.append(el("p", { class: "muted small" }, note));
-      if (!cs.configured && cs.isAdmin) box.append(el("a", { href: "#settings", class: "btn btn-sm" }, icon("sliders", "ic sm"), "افتح ربط المنصات"));
-      if (cs.configured && cs.isAdmin) box.append(el("a", { href: "/api/connect/" + key, class: "btn btn-primary btn-sm" }, icon("link", "ic sm"), `ربط ${p.label}`));
+    if (!st.ok) {
+      head.append(el("span", { class: "pill " + st.kind }, el("span", { class: "dot" }), st.pill));
+      box.append(el("p", { class: "muted small" }, st.note));
+      if (st.action) box.append(el("div", {}, st.action));
       continue;
     }
     head.append(el("span", { class: "pill good" }, el("span", { class: "dot" }), "مربوط"));
-    if (cs?.connected) box.append(el("div", { class: "conn-state" }, cs.name ? `بحساب ${cs.name}` : "", cs.isAdmin ? el("a", { href: "/api/connect/" + key, class: "small" }, "إعادة الربط") : null));
-    const btn = el("button", { type: "button", class: "btn-sm" + (found ? "" : " btn-primary") }, icon("refresh", "ic sm"), found?.loading ? "جارٍ التحميل…" : (found ? "تحديث القائمة" : `اعرض حساباتي`));
-    btn.disabled = !state.mcp || found?.loading || !client();
-    if (found?.loading) btn.classList.add("loading");
-    btn.addEventListener("click", () => loadAccounts(key));
+    if (st.cs?.connected) box.append(el("div", { class: "conn-state" }, st.cs.name ? `بحساب ${st.cs.name}` : "", st.cs.isAdmin ? el("a", { href: "/api/connect/" + key, class: "small" }, "إعادة الربط") : null));
+    const n = (c?.accounts || []).filter(a => a.platform === key).length;
+    box.append(el("p", { class: "muted small" }, c ? (n ? `${n} حساب من ${p.label} مربوط بـ ${c.name}.` : `لا توجد حسابات ${p.label} مربوطة بـ ${c.name}.`) : "اختر عميلًا أولًا."));
+    const btn = el("button", { type: "button", class: "btn-sm" }, icon("plus", "ic sm"), `إضافة حساب ${p.label}`);
+    btn.disabled = !c || !state.canWrite || !state.mcp;
+    btn.addEventListener("click", () => openAddAccount(key));
     box.append(el("div", {}, btn));
-    if (!found) { box.append(el("p", { class: "muted small" }, client() ? `اعرض حساباتك واختر الحسابات التابعة لـ ${client().name}.` : "اختر عميلًا أولًا.")); continue; }
-    if (found.error) { box.append(notice("bad", found.error)); continue; }
-    if (found.list) {
-      const tools = el("div", { class: "acc-tools" });
-      const q = el("input", { type: "search", placeholder: "ابحث بالاسم أو رقم الحساب…", "aria-label": `البحث في حسابات ${p.label}`, value: found.q || "" });
-      const onlyCb = el("input", { type: "checkbox" }); onlyCb.checked = !!found.only;
-      const count = el("div", { class: "muted small" });
-      const list = el("div", { class: "acc-list" });
-      tools.append(el("div", { class: "search" }, icon("search", "ic sm"), q), el("label", { class: "check-chip" }, onlyCb, "المختارة فقط"));
-      q.addEventListener("input", () => { found.q = q.value; drawList(key, list, count); });
-      onlyCb.addEventListener("change", () => { found.only = onlyCb.checked; drawList(key, list, count); });
-      box.append(tools, count, list);
-      drawList(key, list, count);
-    }
   }
 }
 
-function drawList(key, list, count) {
-  const found = state.found[key], c = client();
-  const mine = new Set((c?.accounts || []).filter(a => a.platform === key).map(a => a.accountId));
+// ---------- add-account dialog ----------
+function openAddAccount(tab) {
+  const c = client(); if (!c) { toast("اختر عميلًا أولًا", "bad"); return; }
+  $("addAccT").textContent = `إضافة حساب إعلاني لـ ${c.name}`;
+  // Default: the requested platform, else the last one used, else the first connected platform
+  addTab = tab || addTab || (state.mcp ? API_PLATS.find(k => connState(k).ok) : null) || "manual";
+  if (!state.mcp && addTab !== "manual") addTab = "manual";
+  openDialog("addAccDlg");
+  showAddTab(addTab, true);
+}
+
+function showAddTab(tab, opening) {
+  addTab = tab;
+  const tabs = $("addAccTabs"); tabs.innerHTML = "";
+  for (const k of [...API_PLATS, "manual"]) {
+    const on = k === tab, b = el("button", { type: "button", role: "tab", "aria-selected": String(on), "aria-pressed": String(on), "aria-controls": k === "manual" ? "manualPane" : "addAccPane" },
+      k === "manual" ? icon("pencil", "ic sm") : el("i", { class: "pdot", style: `background:${PMAP[k].color}` }), k === "manual" ? "يدوي / Google" : PMAP[k].label);
+    if (k !== "manual" && !state.mcp) b.disabled = true;
+    b.addEventListener("click", () => showAddTab(k));
+    tabs.append(b);
+  }
+  const manual = tab === "manual";
+  $("manualPane").classList.toggle("hidden", !manual);
+  $("addAccPane").classList.toggle("hidden", manual);
+  $("addManualAcc").classList.toggle("hidden", !manual);
+  if (manual) { if (!opening) setTimeout(() => $("mId").focus(), 30); return; }
+  // Load the list the first time, and again if it's stale, so newly created accounts show up
+  const f = state.found[tab];
+  if (!f || f.error || (!f.loading && Date.now() - (f.at || 0) > 60e3)) { if (connState(tab).ok) { loadAccounts(tab); return; } }
+  renderAddPane();
+}
+
+function renderAddPane() {
+  const pane = $("addAccPane"), key = addTab; if (!key || key === "manual") return;
+  const p = PMAP[key], found = state.found[key], st = connState(key);
+  pane.innerHTML = "";
+  if (!st.ok) { pane.append(notice(st.kind, st.note), st.action ? el("div", {}, st.action) : null); return; }
+  if (!found || found.loading) {
+    pane.append(el("div", { class: "acc-list", "aria-busy": "true" }, el("p", { class: "muted small", role: "status" }, `جارٍ تحميل حساباتك على ${p.label}…`), ...[0, 1, 2].map(() => el("div", { class: "skel", style: "height:54px" }))));
+    return;
+  }
+  if (found.error) { pane.append(notice("bad", found.error), el("div", {}, el("button", { type: "button", class: "btn-sm", onclick: () => loadAccounts(key) }, icon("refresh", "ic sm"), "حاول مرة أخرى"))); return; }
+  const q = el("input", { type: "search", placeholder: "ابحث بالاسم أو رقم الحساب…", "aria-label": `البحث في حسابات ${p.label}`, value: found.q || "" });
+  const refresh = el("button", { type: "button", class: "btn-sm", title: "إعادة تحميل الحسابات من المنصة" }, icon("refresh", "ic sm"), "تحديث القائمة");
+  refresh.addEventListener("click", () => loadAccounts(key));
+  const count = el("div", { class: "muted small", id: "addAccCount", "aria-live": "polite" });
+  const list = el("div", { class: "acc-list", id: "addAccList" });
+  q.addEventListener("input", () => { found.q = q.value; refreshAddList(); });
+  pane.append(el("div", { class: "acc-tools" }, el("div", { class: "search" }, icon("search", "ic sm"), q), refresh), count, list,
+    el("p", { class: "muted small add-help" }, "عملت حسابًا جديدًا ولا يظهر؟ اضغط \"تحديث القائمة\"، وتأكد أن حسابك على المنصة له صلاحية عليه. أو ",
+      el("button", { type: "button", class: "link-btn", onclick: () => showAddTab("manual") }, "أضفه يدويًا"), "."));
+  refreshAddList();
+  if (window.matchMedia("(pointer:fine)").matches) setTimeout(() => q.focus(), 30);
+}
+
+function refreshAddList() {
+  const list = $("addAccList"), count = $("addAccCount"), key = addTab, found = state.found[key], c = client();
+  if (!list || !found?.list || !c) return;
+  const mine = new Set((c.accounts || []).filter(a => a.platform === key).map(a => a.accountId));
   const others = {}; for (const oc of state.clients) if (oc.id !== state.cid) for (const a of oc.accounts || []) if (a.platform === key) others[a.accountId] = oc.name;
   const q = (found.q || "").trim().toLowerCase();
+  // Not-yet-added accounts first (new accounts are what people look for), then the ones already added
   const shown = found.list
-    .filter(a => (!found.only || mine.has(a.accountId)) && (!q || (a.name || "").toLowerCase().includes(q) || String(a.accountId).toLowerCase().includes(q)))
-    .sort((a, b) => (mine.has(b.accountId) ? 1 : 0) - (mine.has(a.accountId) ? 1 : 0));
-  count.textContent = `${mine.size} مختار من ${found.list.length} لـ ${c?.name || ""}` + (q || found.only ? ` · يظهر ${shown.length}` : "");
+    .filter(a => !q || (a.name || "").toLowerCase().includes(q) || String(a.accountId).toLowerCase().includes(q))
+    .sort((a, b) => (mine.has(a.accountId) ? 1 : 0) - (mine.has(b.accountId) ? 1 : 0) || (others[a.accountId] ? 1 : 0) - (others[b.accountId] ? 1 : 0));
+  count.textContent = `${found.list.length} حساب على ${PMAP[key].label} · ${mine.size} مضاف لـ ${c.name}` + (q ? ` · يظهر ${shown.length}` : "");
   list.innerHTML = "";
-  if (!found.list.length) { list.append(el("p", { class: "muted small" }, "لا توجد حسابات ظاهرة على هذا الربط.")); return; }
+  if (!found.list.length) { list.append(el("p", { class: "muted small", style: "text-align:center;padding:16px" }, "لا توجد حسابات ظاهرة على هذا الربط.")); return; }
   if (!shown.length) { list.append(el("p", { class: "muted small", style: "text-align:center;padding:16px" }, "لا توجد حسابات تطابق البحث.")); return; }
   for (const a of shown) {
-    const id = `chk_${key}_${slug(a.accountId)}`;
-    const cb = el("input", { type: "checkbox", id }); cb.checked = mine.has(a.accountId); cb.disabled = !state.canWrite || !isAdmin();
-    cb.addEventListener("change", () => toggleAccount(key, a, cb.checked));
-    const meta = el("label", { class: "meta", for: id }, el("b", {}, a.name || a.accountId), el("span", {}, `${a.accountId}${a.currency ? " · " + a.currency : ""}`));
-    const tags = el("div", { style: "display:grid;gap:4px;justify-items:end" });
+    const added = mine.has(a.accountId);
+    const meta = el("div", { class: "meta" }, el("b", {}, a.name || a.accountId), el("span", {}, `${a.accountId}${a.currency ? " · " + a.currency : ""}`));
+    const tags = el("div", { class: "tags" });
     if (a.bad) tags.append(el("span", { class: "pill bad" }, a.bad));
-    if (others[a.accountId]) tags.append(el("span", { class: "pill warn" }, "مع " + others[a.accountId]));
-    list.append(el("div", { class: "acc" }, cb, meta, tags));
+    if (others[a.accountId]) tags.append(el("span", { class: "pill warn", title: `هذا الحساب مضاف أيضًا لعميل آخر: ${others[a.accountId]}` }, "مع " + others[a.accountId]));
+    let action;
+    if (added) action = el("span", { class: "pill good added" }, icon("check", "ic sm"), "مُضاف");
+    else {
+      action = el("button", { type: "button", class: "btn-sm" + (a.bad || others[a.accountId] ? "" : " btn-primary"), "aria-label": `إضافة ${a.name || a.accountId} إلى ${c.name}` }, icon("plus", "ic sm"), "إضافة");
+      action.disabled = !state.canWrite || !isAdmin();
+      action.addEventListener("click", () => busy(action, () => toggleAccount(key, a, true)));
+    }
+    list.append(el("div", { class: "acc" + (added ? " is-added" : "") }, meta, tags, action));
   }
 }
 
 async function loadAccounts(key) {
-  const p = PMAP[key]; state.found[key] = { loading: true }; renderConnectors();
+  const p = PMAP[key], q = state.found[key]?.q; state.found[key] = { loading: true, q }; if (addTab === key) renderAddPane();
   try {
     let list = [];
     if (key === "meta") {
@@ -195,9 +267,9 @@ async function loadAccounts(key) {
       }
     }
     list.sort((a, b) => (a.bad ? 1 : 0) - (b.bad ? 1 : 0) || (a.name || "").localeCompare(b.name || ""));
-    state.found[key] = { list };
+    state.found[key] = { list, q, at: Date.now() };
   } catch (e) { state.found[key] = { error: mcpErrorText(e, p.label) }; }
-  renderConnectors();
+  if (addTab === key && $("addAccDlg").open) renderAddPane();
 }
 
 function suggestFx(accCur) { const c = cur(); if (!accCur || accCur === c) return 1; return FX_DEFAULT[c]?.[accCur] ?? 1; }
@@ -207,7 +279,7 @@ async function toggleAccount(key, a, on) {
   let accounts = [...(c.accounts || [])];
   if (on && !accounts.some(x => x.platform === key && x.accountId === a.accountId)) accounts.push({ platform: key, accountId: a.accountId, name: a.name || "", currency: a.currency || null, timezone: a.timezone || null, fx: suggestFx(a.currency), via: "api" });
   if (!on) accounts = accounts.filter(x => !(x.platform === key && x.accountId === a.accountId));
-  if (await saveAccounts(accounts)) { toast(on ? "تم ربط الحساب بالعميل، وجارٍ جلب أرقامه" : "تمت إزالة الحساب", "good"); if (on) runSync({ silent: true }); }
+  if (await saveAccounts(accounts)) { toast(on ? `تمت إضافة "${a.name || a.accountId}" لـ ${c.name}، وجارٍ جلب أرقامه` : "تمت إزالة الحساب", "good"); if (on) runSync({ silent: true }); }
 }
 async function updateAccount(i, patch) { const c = client(); const accounts = (c.accounts || []).map((a, j) => j === i ? { ...a, ...patch } : a); if (await saveAccounts(accounts)) toast("تم حفظ سعر التحويل", "good"); }
 async function removeAccount(i, a) {
@@ -220,7 +292,7 @@ async function addManual() {
   const platform = $("mPlat").value, currency = $("mCur").value;
   if ((c.accounts || []).some(a => a.platform === platform && a.accountId === id)) { toast("هذا الحساب مضاف بالفعل", "bad"); return; }
   const accounts = [...(c.accounts || []), { platform, accountId: id, name: $("mName").value.trim(), currency, fx: suggestFx(currency), via: "manual" }];
-  if (await saveAccounts(accounts)) { $("mId").value = ""; $("mName").value = ""; toast("تمت إضافة الحساب", "good"); closeDialog("manualDlg"); }
+  if (await saveAccounts(accounts)) { $("mId").value = ""; $("mName").value = ""; toast("تمت إضافة الحساب", "good"); closeDialog("addAccDlg"); }
 }
 async function addClient() {
   if (!guard()) return;

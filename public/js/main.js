@@ -134,7 +134,7 @@ function maybeAutoSync() {
 
 function applyWriteState() {
   const dis = !state.canWrite;
-  ["openEdit", "openTask", "saveTarget", "openEntry", "openPaste", "saveDaily", "delDaily", "saveStore", "doPaste", "addClient", "saveClient", "delClient", "addManualAcc", "openManual", "openAddClient"].forEach(id => { const b = $(id); if (b) b.disabled = dis; });
+  ["openEdit", "openTask", "saveTarget", "openEntry", "openPaste", "saveDaily", "delDaily", "saveStore", "doPaste", "addClient", "saveClient", "delClient", "addManualAcc", "openAddAcc", "openAddClient"].forEach(id => { const b = $(id); if (b) b.disabled = dis; });
   if (dis && state.db) status("لديك صلاحية عرض فقط. اطلب من المدير صلاحية التعديل لتتمكن من التسجيل والتعديل.", "warn");
 }
 

@@ -403,10 +403,13 @@ td.muted-cell{color:var(--muted);text-align:center;padding:28px}
 .acc-tools .search .ic{position:absolute;inset-inline-start:11px;top:50%;transform:translateY(-50%);color:var(--faint);pointer-events:none}
 .acc-tools .check-chip{padding:5px 10px;font-size:12.5px}
 .acc-list{display:grid;gap:6px;max-height:420px;overflow:auto;padding:2px}
-.acc{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:9px;transition:border-color .15s,background .15s}
+.acc{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:9px 11px;border:1px solid var(--line);border-radius:9px;transition:border-color .15s,background .15s}
 .acc:hover{border-color:var(--line-strong)}
-.acc:has(input:checked){border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-soft)}
-.acc .meta{display:grid;gap:1px;min-width:0;cursor:pointer}
+.acc.is-added{background:var(--surface-2)}
+.acc .tags{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.acc .btn-sm{min-width:84px}
+.acc .pill.added{min-width:84px;justify-content:center}
+.acc .meta{display:grid;gap:1px;min-width:0}
 .acc .meta b{overflow-wrap:anywhere;font-weight:600;font-size:13.5px}
 .acc .meta span{font-size:12px;color:var(--muted);direction:ltr;text-align:end}
 .sync-log{display:grid;gap:8px;font-size:13px}
@@ -534,7 +537,32 @@ dialog.sm{max-width:min(440px,calc(100vw - 24px))}
 .tg-chat .grow{flex:1;min-width:0;display:grid}
 .tg-chat .grow span{font-size:12px;color:var(--muted)}
 .switch{position:relative;display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
-.alert-rules{display:grid;gap:14px;border-top:1px solid var(--line);padding-top:18px;margin-top:18px}
+.alert-rules{display:grid;gap:14px}
 .alert-rules .checks{display:flex;flex-wrap:wrap;gap:8px}
 .preview{display:grid;gap:8px}
 .preview pre{margin:0;white-space:pre-wrap;font-family:var(--f-body);font-size:13px;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;line-height:1.8}
+
+/* ---------- accounts: linked table + add-account dialog ---------- */
+.linked-tbl td{vertical-align:middle}
+.linked-tbl td.acc-cell{white-space:normal;min-width:200px}
+.linked-tbl td.acc-cell b{display:block;font-weight:600;overflow-wrap:anywhere}
+.linked-tbl td.acc-cell span{display:block;font-size:12px;color:var(--muted);overflow-wrap:anywhere;text-align:end}
+.linked-tbl td.end{text-align:end;width:1%}
+.linked-tbl td.empty-cell{white-space:normal;padding:14px}
+.linked-tbl td.empty-cell .empty{border:0;padding:28px 16px}
+.linked-tbl td.empty-cell .empty span{max-width:52ch}
+.plat-tabs{display:flex;width:100%;overflow-x:auto;scrollbar-width:none}
+.plat-tabs button{flex:1 0 auto;gap:7px;min-height:36px}
+.plat-tabs button[aria-pressed="true"]{color:var(--ink)}
+.pdot{width:9px;height:9px;border-radius:50%;flex:none}
+.add-pane{display:grid;gap:12px;align-content:start;min-height:260px}
+.add-pane .acc-list{max-height:min(400px,50dvh)}
+.add-help{line-height:1.7}
+.link-btn{display:inline;min-height:0;padding:0;border:0;background:none;color:var(--accent-ink);font-weight:600;font-size:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.link-btn:hover{background:none;border:0;color:var(--accent-ink)}
+@media (max-width:560px){
+  .acc{grid-template-columns:minmax(0,1fr) auto}
+  .acc .tags{grid-column:1/-1;grid-row:2;justify-content:flex-start}
+  .add-pane{min-height:0}
+  .plat-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+}
