@@ -268,19 +268,20 @@
             <label class="field" for="cCur">عملة التقارير<select id="cCur"></select></label>
             <div class="actions" style="align-self:end"><button type="button" id="saveClient">حفظ</button><button class="btn-danger" type="button" id="delClient">حذف العميل</button></div>
           </div>
-          <div class="alert-rules" id="alertRules"></div>
         </div>
 
-        <section class="section">
+        <section class="section" id="linkedSection">
           <div class="section-head">
-            <div class="titles"><h2 id="linkedTitle">حسابات العميل</h2><span class="sub">إذا كانت عملة الحساب مختلفة عن عملة التقارير، أدخل سعر التحويل.</span></div>
-            <button type="button" id="openManual"><svg class="ic sm"><use href="#i-plus"/></svg>حساب يدوي</button>
+            <div class="titles"><h2 id="linkedTitle">الحسابات الإعلانية للعميل</h2><span class="sub" id="linkedSub">هذه الحسابات فقط تدخل أرقامها في تقارير العميل. إذا كانت عملة الحساب مختلفة عن عملة التقارير، أدخل سعر التحويل.</span></div>
+            <button type="button" class="btn-primary" id="openAddAcc"><svg class="ic sm"><use href="#i-plus"/></svg>إضافة حساب إعلاني</button>
           </div>
-          <div class="tbl-wrap"><table id="linkedTbl"></table></div>
+          <div class="tbl-wrap"><table id="linkedTbl" class="linked-tbl"></table></div>
         </section>
 
+        <div class="card pad-lg" id="alertCard"><div class="alert-rules" id="alertRules"></div></div>
+
         <section class="section" id="connSection">
-          <div class="section-head"><div class="titles"><h2>الحسابات المتاحة على المنصات</h2><span class="sub">حدّد الحسابات التابعة للعميل المختار.</span></div></div>
+          <div class="section-head"><div class="titles"><h2>ربط المنصات</h2><span class="sub">حالة ربط حساباتك على كل منصة. من هنا يمكنك أيضًا اختيار حسابات العميل لكل منصة.</span></div></div>
           <div id="mcpNotice" class="notice info hidden"></div>
           <div class="grid-3">
             <div class="card conn" data-plat="meta"></div>
@@ -390,18 +391,23 @@
   </div>
 </dialog>
 
-<dialog id="manualDlg" class="sm" aria-labelledby="manualDlgT">
+<dialog id="addAccDlg" aria-labelledby="addAccT">
   <div class="dlg">
-    <div class="dlg-head"><div><h2 id="manualDlgT">إضافة حساب يدوي</h2><p>لحسابات Google Ads أو أي حساب غير ظاهر في المنصات المربوطة.</p></div><button class="btn-ghost icon-btn" type="button" data-close aria-label="إغلاق"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-head"><div><h2 id="addAccT">إضافة حساب إعلاني</h2><p id="addAccSub">اختر المنصة ثم اضغط "إضافة" بجانب الحساب. ستدخل أرقامه في تقارير العميل فورًا.</p></div><button class="btn-ghost icon-btn" type="button" data-close aria-label="إغلاق"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="dlg-body">
-      <div class="form-grid">
-        <label class="field" for="mPlat">المنصة<select id="mPlat"></select></label>
-        <label class="field" for="mCur">عملة الحساب<select id="mCur"></select></label>
-        <label class="field wide" for="mId">رقم الحساب<input id="mId" dir="ltr"></label>
-        <label class="field wide" for="mName">اسم الحساب<input id="mName"></label>
+      <div class="seg plat-tabs" id="addAccTabs" role="tablist" aria-label="المنصة"></div>
+      <div id="addAccPane" class="add-pane" role="tabpanel"></div>
+      <div id="manualPane" class="add-pane hidden" role="tabpanel">
+        <p class="muted small">لحسابات Google Ads أو Apple، أو أي حساب لا يظهر في قوائم المنصات المربوطة. ستحتاج إلى إدخال أرقامه يدويًا.</p>
+        <div class="form-grid">
+          <label class="field" for="mPlat">المنصة<select id="mPlat"></select></label>
+          <label class="field" for="mCur">عملة الحساب<select id="mCur"></select></label>
+          <label class="field wide" for="mId">رقم الحساب<input id="mId" dir="ltr" autocomplete="off"></label>
+          <label class="field wide" for="mName">اسم الحساب <span class="hint">اختياري</span><input id="mName" autocomplete="off"></label>
+        </div>
       </div>
     </div>
-    <div class="dlg-foot"><button type="button" data-close>إلغاء</button><button class="btn-primary" type="button" id="addManualAcc">إضافة</button></div>
+    <div class="dlg-foot"><button type="button" data-close>تم</button><button class="btn-primary hidden" type="button" id="addManualAcc"><svg class="ic sm"><use href="#i-plus"/></svg>إضافة الحساب</button></div>
   </div>
 </dialog>
 
