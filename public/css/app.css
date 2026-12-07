@@ -584,3 +584,14 @@ dialog.sm{max-width:min(440px,calc(100vw - 24px))}
 .metrics-tbl .pill.src{margin-inline-start:6px;padding:0 7px;font-size:11px}
 .metric-legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:12px;color:var(--muted);margin:-4px 0 0}
 .metric-legend b{color:var(--ink);font-weight:600;margin-inline-end:4px}
+
+/* ---------- average daily spend strip ---------- */
+.pace-strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pace-strip .kpi-cell .sub{font-size:12px;color:var(--muted)}
+.pace-strip .pill{padding:1px 8px;font-size:11.5px}
+.pace-plats{list-style:none;margin:4px 0 0;padding:8px 0 0;border-top:1px dashed var(--line);display:grid;gap:5px}
+.pace-plats li{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px}
+.pace-plats li .plat{font-weight:500;color:var(--muted)}
+.pace-plats li b{font-weight:600}
+@media (max-width:1100px){.pace-strip{grid-template-columns:repeat(3,minmax(0,1fr))}.pace-strip .kpi-cell:nth-child(n+4){border-top:0}}
+@media (max-width:760px){.pace-strip{grid-template-columns:minmax(0,1fr)}.pace-strip .kpi-cell{border-inline-start:0!important;border-top:1px solid var(--line)}.pace-strip .kpi-cell:first-child{border-top:0}.pace-strip .kpi-cell:last-child{grid-column:auto}}

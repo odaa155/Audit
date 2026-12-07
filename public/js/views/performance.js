@@ -67,6 +67,8 @@ export function render() {
   const showV = md.rows.some(r => +r.visits > 0), nCols = 2 + COLS.filter(c => showV || !c.visits).length;
   const mOpt = { showVisits: showV }, sOpt = { hasVisits: false, showVisits: showV };
 
+  renderPace(C);
+
   // month totals
   const mt = $("monthTbl"); mt.innerHTML = ""; mt.classList.add("metrics-tbl");
   mt.append(el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "المنصة"), ...metricHeads(C, showV))));
@@ -117,6 +119,55 @@ export function render() {
   }
   if (!md.dates.length) tb.append(el("tr", {}, el("td", { colspan: nCols, class: "muted-cell" }, "لا توجد أيام مسجلة في هذه الفترة.")));
   dt.append(tb);
+}
+
+// ---------- average daily spend: last 7 days, last 3 days, this month ----------
+// Independent of the date-range picker. Windows end on the last complete day with data
+// (yesterday at most: today is still partial), and never start before the client's first day of data.
+const dayDiff = (a, b) => Math.round((new Date(b + "T00:00:00Z") - new Date(a + "T00:00:00Z")) / 864e5);
+const shortDay = iso => dayLabel(iso).replace(/ \d{4}$/, "");
+function spendWindow(from, to) {
+  const rows = state.daily.filter(r => r.date >= from && r.date <= to);
+  const byPlat = {}; let tot = 0;
+  for (const r of rows) { const v = +r.spend || 0; tot += v; byPlat[r.platform] = (byPlat[r.platform] || 0) + v; }
+  const days = dayDiff(from, to) + 1;
+  return { from, to, days, avg: tot / days, tot, byPlat: Object.fromEntries(Object.entries(byPlat).map(([k, v]) => [k, v / days])) };
+}
+function renderPace(C) {
+  const box = $("paceStrip"); box.innerHTML = "";
+  const dates = state.daily.filter(r => +r.spend > 0 && r.date).map(r => r.date).sort();
+  const yesterday = addDays(todayISO(), -1);
+  const end = dates.filter(d => d <= yesterday).pop();
+  if (!end) { $("paceSection").classList.add("hidden"); return; }
+  $("paceSection").classList.remove("hidden");
+  const first = dates[0], clampStart = d => d < first ? first : d;
+  const w7 = spendWindow(clampStart(addDays(end, -6)), end), w3 = spendWindow(clampStart(addDays(end, -2)), end);
+  const ym = todayISO().slice(0, 7), mStart = clampStart(ym + "-01");
+  const wm = end >= mStart ? spendWindow(mStart, end) : null;
+  $("paceSub").replaceChildren("حتى ", el("span", { class: "ltr" }, dayLabel(end)), ` (آخر يوم مكتمل فيه أرقام) · بعملة ${C}`);
+
+  // "أعلى بـ 12% من <ref>" / "أقل بـ 5% من <ref>" / "نفس <ref>"
+  const cmp = (a, b, ref) => {
+    const ch = div(a, b); if (ch == null || !isFinite(ch)) return null;
+    const n = Math.round((ch - 1) * 100);
+    return el("span", { class: "cmp" }, n === 0 ? `نفس ${ref}` : [el("span", { class: "pill plain" }, `${n > 0 ? "أعلى" : "أقل"} بـ `, el("span", { class: "num" }, `${Math.abs(n)}%`)), `من ${ref}`]);
+  };
+  const cell = (label, w, note, compare) => {
+    const c = el("div", { class: "kpi-cell" }, el("span", { class: "label" }, label));
+    if (!w) { c.append(el("span", { class: "val num" }, "—"), el("span", { class: "sub" }, note)); return c; }
+    c.append(el("span", { class: "val num" }, fmt0(w.avg), el("small", {}, C)),
+      el("span", { class: "sub" }, el("span", { class: "ltr" }, `${shortDay(w.from)} – ${shortDay(w.to)}`), ` · ${w.days} ${w.days === 1 ? "يوم" : w.days === 2 ? "يومان" : w.days <= 10 ? "أيام" : "يومًا"} · إجمالي `, el("span", { class: "num" }, fmt0(w.tot))));
+    if (compare) c.append(compare);
+    const plats = Object.entries(w.byPlat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    if (plats.length > 1) c.append(el("ul", { class: "pace-plats", "aria-label": `${label} حسب المنصة` }, ...plats.map(([k, v]) => el("li", {}, platChip(k), el("b", { class: "num" }, fmt0(v))))));
+    return c;
+  };
+  const t = state.targets[ym], planned = t?.budget ? t.budget / daysIn(ym) : null;
+  box.append(
+    cell("آخر 7 أيام", w7, ""),
+    cell("آخر 3 أيام", w3, "", cmp(w3.avg, w7.avg, "متوسط آخر 7 أيام")),
+    cell(`الشهر الحالي (${monthLabel(ym)})`, wm, "لا يوجد يوم مكتمل في هذا الشهر بعد.",
+      planned && wm ? cmp(wm.avg, planned, `الميزانية اليومية المخططة (${fmt0(planned)})`) : null));
 }
 
 function loadDaily(r) {
