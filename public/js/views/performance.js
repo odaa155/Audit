@@ -3,8 +3,33 @@ import { $, el, icon, api, fmt0, fmt2, pct, div, pad, daysIn, addDays, todayISO,
 import { state, hooks, client, cur, nameOf, guard, safe, rangeData, mcpErrorText } from "../store.js";
 import { monthsIn, rangeDates, setRange } from "../range.js";
 
-const COLS = [["Spent", "n"], ["Sales", "n"], ["Orders", "n"], ["ROAS", "n"], ["CPA %", "n"], ["AOV", "n"], ["الزيارات", "n"], ["التحويل", "n"]];
-const metricCells = (spend, sales, orders, visits, hasVisits = true) => [fmt0(spend), fmt0(sales), fmt0(orders), sales && spend ? fmt2(sales / spend) : "-", sales ? pct(div(spend, sales)) : "-", orders ? fmt2(div(sales, orders)) : "-", hasVisits && visits ? fmt0(visits) : "-", hasVisits && visits ? pct(div(orders, visits)) : "-"];
+// Columns of the month and daily tables. CPA = cost per order (same meaning as on the overview page).
+const COLS = [
+  { k: "spend",  t: "الصرف",       cur: true, tip: "إجمالي الصرف الإعلاني" },
+  { k: "sales",  t: "المبيعات",     cur: true, tip: "قيمة المبيعات المسجلة" },
+  { k: "orders", t: "الطلبات",      tip: "عدد الطلبات" },
+  { k: "roas",   t: "ROAS",         tip: "العائد على الإنفاق = المبيعات ÷ الصرف" },
+  { k: "cpa",    t: "تكلفة الطلب",  cur: true, tip: "CPA = الصرف ÷ عدد الطلبات" },
+  { k: "aov",    t: "متوسط الطلب",  cur: true, tip: "AOV = المبيعات ÷ عدد الطلبات" },
+  { k: "visits", t: "الزيارات",     visits: true, tip: "عدد الزيارات" },
+  { k: "conv",   t: "التحويل",      visits: true, tip: "معدل التحويل = الطلبات ÷ الزيارات" }
+];
+const DASH = () => el("span", { class: "na", "aria-label": "لا يوجد" }, "—");
+const numOrZero = v => v ? fmt0(v) : el("span", { class: "zero" }, "0");
+// One row of metric cells. showVisits=false drops the visits/conversion columns (no visits data in range).
+function metricCells(spend, sales, orders, visits, { hasVisits = true, showVisits = true } = {}) {
+  const roas = div(sales, spend), cpa = div(spend, orders), aov = div(sales, orders), conv = div(orders, visits);
+  const v = {
+    spend: numOrZero(spend), sales: numOrZero(sales), orders: numOrZero(orders),
+    roas: spend ? (sales ? el("span", { class: roas < 1 ? "roas low" : "roas" }, fmt2(roas)) : el("span", { class: "roas low" }, "0.00")) : DASH(),
+    cpa: orders ? fmt0(cpa) : DASH(), aov: orders ? fmt0(aov) : DASH(),
+    visits: hasVisits && visits ? fmt0(visits) : DASH(), conv: hasVisits && visits ? pct(conv) : DASH()
+  };
+  return COLS.filter(c => showVisits || !c.visits).map(c => el("td", { class: "n" }, v[c.k]));
+}
+const metricHeads = (C, showVisits) => COLS.filter(c => showVisits || !c.visits).map(c => el("th", { class: "n", title: c.tip, scope: "col" }, c.t, c.cur ? el("small", { class: "unit" }, C) : null));
+const DAYS_AR = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const dayCell = iso => { const [y, m, d] = iso.split("-").map(Number); return [el("b", { class: "ltr" }, dayLabel(iso)), el("span", { class: "wd" }, DAYS_AR[new Date(y, m - 1, d).getDay()])]; };
 const dailyPath = (cid, date, platform) => `daily/${cid}_${date}_${platform}`;
 
 export function init() {
@@ -39,16 +64,21 @@ export function render() {
   $("syncBtn").disabled = !state.mcp || !state.canWrite || !hasApi || !!state.syncing;
   $("syncBtn").title = !hasApi ? "اربط حسابات المنصات بالعميل أولًا (من صفحة الحسابات والعملاء)" : "";
 
+  const showV = md.rows.some(r => +r.visits > 0), nCols = 2 + COLS.filter(c => showV || !c.visits).length;
+  const mOpt = { showVisits: showV }, sOpt = { hasVisits: false, showVisits: showV };
+
+  renderPace(C);
+
   // month totals
-  const mt = $("monthTbl"); mt.innerHTML = "";
-  mt.append(el("thead", {}, el("tr", {}, el("th", {}, "المنصة"), ...COLS.map(([c, k]) => el("th", { class: k }, c)))));
+  const mt = $("monthTbl"); mt.innerHTML = ""; mt.classList.add("metrics-tbl");
+  mt.append(el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "المنصة"), ...metricHeads(C, showV))));
   const mtb = el("tbody");
   const plats = Object.keys(md.byPlat).sort((a, b) => md.byPlat[b].spend - md.byPlat[a].spend);
-  for (const k of plats) { const v = md.byPlat[k]; mtb.append(el("tr", {}, el("td", {}, platChip(k)), ...metricCells(v.spend, v.sales, v.orders, v.visits).map(x => el("td", { class: "n" }, x)))); }
+  for (const k of plats) { const v = md.byPlat[k]; mtb.append(el("tr", {}, el("td", {}, platChip(k)), ...metricCells(v.spend, v.sales, v.orders, v.visits, mOpt))); }
   if (plats.length) {
-    mtb.append(el("tr", { class: "total" }, el("td", {}, "Total platform"), ...metricCells(md.tot.spend, md.tot.sales, md.tot.orders, md.tot.visits).map(x => el("td", { class: "n" }, x))));
-    if (md.storeTot.days) mtb.append(el("tr", { class: "store" }, el("td", {}, `Total Store (${md.storeTot.days} يوم)`), ...metricCells(md.spendOnStoreDays, md.storeTot.sales, md.storeTot.orders, 0, false).map(x => el("td", { class: "n" }, x))));
-  } else mtb.append(el("tr", {}, el("td", { colspan: 9, class: "muted-cell" }, `لا توجد أرقام في الفترة ${rangeDates()} بعد. اجلبها من المنصات أو أدخلها يدويًا.`)));
+    mtb.append(el("tr", { class: "total" }, el("td", {}, "إجمالي المنصات"), ...metricCells(md.tot.spend, md.tot.sales, md.tot.orders, md.tot.visits, mOpt)));
+    if (md.storeTot.days) mtb.append(el("tr", { class: "store" }, el("td", {}, "إجمالي المتجر ", el("span", { class: "muted small" }, `(${md.storeTot.days} يوم)`)), ...metricCells(md.spendOnStoreDays, md.storeTot.sales, md.storeTot.orders, 0, sOpt)));
+  } else mtb.append(el("tr", {}, el("td", { colspan: nCols - 1, class: "muted-cell" }, `لا توجد أرقام في الفترة ${rangeDates()} بعد. اجلبها من المنصات أو أدخلها يدويًا.`)));
   mt.append(mtb);
 
   $("monthTotal").innerHTML = "";
@@ -60,31 +90,84 @@ export function render() {
       el("span", {}, C))));
 
   // daily breakdown
-  const dt = $("dailyTbl"); dt.innerHTML = "";
-  dt.append(el("thead", {}, el("tr", {}, el("th", {}, "اليوم"), el("th", {}, "المنصة"), ...COLS.map(([c, k]) => el("th", { class: k }, c)))));
+  const dt = $("dailyTbl"); dt.innerHTML = ""; dt.classList.add("metrics-tbl");
+  dt.append(el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "اليوم"), el("th", { scope: "col" }, "المنصة"), ...metricHeads(C, showV))));
   const tb = el("tbody"), order = PLATFORMS.map(p => p.key);
   for (const d of [...md.dates].reverse()) {
     const rows = md.rows.filter(r => r.date === d).sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
     const s = md.store.find(x => x.date === d);
-    const span = rows.length + (rows.length ? 1 : 0) + (s ? 1 : 0);
-    let first = true; const dateCell = () => { if (!first) return null; first = false; return el("td", { class: "date", rowspan: span }, dayLabel(d)); };
+    // The total row only adds information when there's more than one platform that day
+    const showTotal = rows.length > 1;
+    const span = rows.length + (showTotal ? 1 : 0) + (s ? 1 : 0);
+    let first = true;
+    const dateCell = () => { if (!first) return null; first = false; return el("td", { class: "date", rowspan: span }, ...dayCell(d)); };
+    const rowClass = base => (first ? "day-start " : "") + base;
     let sp = 0, sa = 0, or = 0, vi = 0;
     for (const r of rows) {
       sp += +r.spend || 0; sa += +r.sales || 0; or += +r.orders || 0; vi += +r.visits || 0;
-      const tr = el("tr", { class: "click", tabindex: "0", title: r.source === "api" ? "مجلوب من المنصة · اضغط للتعديل" : "اضغط للتعديل" }, dateCell(),
-        el("td", {}, platChip(r.platform), r.source === "api" ? el("span", { class: "pill plain", style: "margin-inline-start:6px;padding:0 7px;font-size:11px" }, "API") : null),
-        ...metricCells(+r.spend, +r.sales, +r.orders, +r.visits).map(x => el("td", { class: "n" }, x)));
+      const tr = el("tr", { class: rowClass("click"), tabindex: "0", title: r.source === "api" ? "مجلوب من المنصة · اضغط للتعديل" : "مُدخل يدويًا · اضغط للتعديل" }, dateCell(),
+        el("td", {}, platChip(r.platform), r.source === "api" ? null : el("span", { class: "pill plain src" }, "يدوي")),
+        ...metricCells(+r.spend, +r.sales, +r.orders, +r.visits, mOpt));
       const load = () => loadDaily(r); tr.addEventListener("click", load); tr.addEventListener("keydown", e => { if (e.key === "Enter") load(); });
       tb.append(tr);
     }
-    if (rows.length) tb.append(el("tr", { class: "total" }, dateCell(), el("td", {}, "Total platform"), ...metricCells(sp, sa, or, vi).map(x => el("td", { class: "n" }, x))));
+    if (showTotal) tb.append(el("tr", { class: rowClass("total") }, dateCell(), el("td", {}, "إجمالي اليوم"), ...metricCells(sp, sa, or, vi, mOpt)));
     if (s) {
-      const tr = el("tr", { class: "store click", tabindex: "0", title: "اضغط للتعديل" }, dateCell(), el("td", {}, "Total Store"), ...metricCells(sp, +s.sales, +s.orders, 0, false).map(x => el("td", { class: "n" }, x)));
+      const tr = el("tr", { class: rowClass("store click"), tabindex: "0", title: "اضغط للتعديل" }, dateCell(), el("td", {}, "إجمالي المتجر"), ...metricCells(sp, +s.sales, +s.orders, 0, sOpt));
       const load = () => loadStore(s); tr.addEventListener("click", load); tr.addEventListener("keydown", e => { if (e.key === "Enter") load(); }); tb.append(tr);
     }
   }
-  if (!md.dates.length) tb.append(el("tr", {}, el("td", { colspan: 10, class: "muted-cell" }, "لا توجد أيام مسجلة في هذا الشهر.")));
+  if (!md.dates.length) tb.append(el("tr", {}, el("td", { colspan: nCols, class: "muted-cell" }, "لا توجد أيام مسجلة في هذه الفترة.")));
   dt.append(tb);
+}
+
+// ---------- average daily spend: last 7 days, last 3 days, this month ----------
+// Independent of the date-range picker. Windows end on the last complete day with data
+// (yesterday at most: today is still partial), and never start before the client's first day of data.
+const dayDiff = (a, b) => Math.round((new Date(b + "T00:00:00Z") - new Date(a + "T00:00:00Z")) / 864e5);
+const shortDay = iso => dayLabel(iso).replace(/ \d{4}$/, "");
+function spendWindow(from, to) {
+  const rows = state.daily.filter(r => r.date >= from && r.date <= to);
+  const byPlat = {}; let tot = 0;
+  for (const r of rows) { const v = +r.spend || 0; tot += v; byPlat[r.platform] = (byPlat[r.platform] || 0) + v; }
+  const days = dayDiff(from, to) + 1;
+  return { from, to, days, avg: tot / days, tot, byPlat: Object.fromEntries(Object.entries(byPlat).map(([k, v]) => [k, v / days])) };
+}
+function renderPace(C) {
+  const box = $("paceStrip"); box.innerHTML = "";
+  const dates = state.daily.filter(r => +r.spend > 0 && r.date).map(r => r.date).sort();
+  const yesterday = addDays(todayISO(), -1);
+  const end = dates.filter(d => d <= yesterday).pop();
+  if (!end) { $("paceSection").classList.add("hidden"); return; }
+  $("paceSection").classList.remove("hidden");
+  const first = dates[0], clampStart = d => d < first ? first : d;
+  const w7 = spendWindow(clampStart(addDays(end, -6)), end), w3 = spendWindow(clampStart(addDays(end, -2)), end);
+  const ym = todayISO().slice(0, 7), mStart = clampStart(ym + "-01");
+  const wm = end >= mStart ? spendWindow(mStart, end) : null;
+  $("paceSub").replaceChildren("حتى ", el("span", { class: "ltr" }, dayLabel(end)), ` (آخر يوم مكتمل فيه أرقام) · بعملة ${C}`);
+
+  // "أعلى بـ 12% من <ref>" / "أقل بـ 5% من <ref>" / "نفس <ref>"
+  const cmp = (a, b, ref) => {
+    const ch = div(a, b); if (ch == null || !isFinite(ch)) return null;
+    const n = Math.round((ch - 1) * 100);
+    return el("span", { class: "cmp" }, n === 0 ? `نفس ${ref}` : [el("span", { class: "pill plain" }, `${n > 0 ? "أعلى" : "أقل"} بـ `, el("span", { class: "num" }, `${Math.abs(n)}%`)), `من ${ref}`]);
+  };
+  const cell = (label, w, note, compare) => {
+    const c = el("div", { class: "kpi-cell" }, el("span", { class: "label" }, label));
+    if (!w) { c.append(el("span", { class: "val num" }, "—"), el("span", { class: "sub" }, note)); return c; }
+    c.append(el("span", { class: "val num" }, fmt0(w.avg), el("small", {}, C)),
+      el("span", { class: "sub" }, el("span", { class: "ltr" }, `${shortDay(w.from)} – ${shortDay(w.to)}`), ` · ${w.days} ${w.days === 1 ? "يوم" : w.days === 2 ? "يومان" : w.days <= 10 ? "أيام" : "يومًا"} · إجمالي `, el("span", { class: "num" }, fmt0(w.tot))));
+    if (compare) c.append(compare);
+    const plats = Object.entries(w.byPlat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    if (plats.length > 1) c.append(el("ul", { class: "pace-plats", "aria-label": `${label} حسب المنصة` }, ...plats.map(([k, v]) => el("li", {}, platChip(k), el("b", { class: "num" }, fmt0(v))))));
+    return c;
+  };
+  const t = state.targets[ym], planned = t?.budget ? t.budget / daysIn(ym) : null;
+  box.append(
+    cell("آخر 7 أيام", w7, ""),
+    cell("آخر 3 أيام", w3, "", cmp(w3.avg, w7.avg, "متوسط آخر 7 أيام")),
+    cell(`الشهر الحالي (${monthLabel(ym)})`, wm, "لا يوجد يوم مكتمل في هذا الشهر بعد.",
+      planned && wm ? cmp(wm.avg, planned, `الميزانية اليومية المخططة (${fmt0(planned)})`) : null));
 }
 
 function loadDaily(r) {

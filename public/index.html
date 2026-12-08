@@ -182,13 +182,18 @@
           <div class="card-head"><h3 id="syncTitle">جلب الأرقام</h3><button class="btn-ghost btn-sm icon-btn" type="button" id="closeSync" aria-label="إغلاق"><svg class="ic sm"><use href="#i-x"/></svg></button></div>
           <div class="sync-log" id="syncLog"></div>
         </div>
+        <section class="section" id="paceSection" aria-labelledby="paceTitle">
+          <div class="section-head"><div class="titles"><h2 id="paceTitle">متوسط الصرف اليومي</h2><span class="sub" id="paceSub"></span></div></div>
+          <div class="card kpi-strip pace-strip" id="paceStrip"></div>
+        </section>
         <section class="section">
           <div class="section-head"><h2>إجمالي الشهر حسب المنصة</h2></div>
           <div class="tbl-wrap"><table id="monthTbl"></table></div>
           <div id="monthTotal"></div>
         </section>
         <section class="section">
-          <div class="section-head"><h2>Breakdown يومي</h2><span class="sub">اضغط على أي سطر لتعديله</span></div>
+          <div class="section-head"><div class="titles"><h2>الأداء اليومي حسب المنصة</h2><span class="sub">اضغط على أي سطر لتعديله.</span></div></div>
+          <p class="metric-legend"><span><b>ROAS</b> المبيعات ÷ الصرف</span><span><b>تكلفة الطلب (CPA)</b> الصرف ÷ الطلبات</span><span><b>متوسط الطلب (AOV)</b> المبيعات ÷ الطلبات</span><span><b>التحويل</b> الطلبات ÷ الزيارات</span></p>
           <div class="tbl-wrap scroll"><table id="dailyTbl"></table></div>
         </section>
       </section>
