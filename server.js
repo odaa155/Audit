@@ -146,13 +146,15 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/oauth/salla/callback') {
       const st = oauthStates.get(q.get('state')); oauthStates.delete(q.get('state'));
       const lu = sessionUser(req), inv = st?.invite ? db.prepare('SELECT * FROM salla_invites WHERE token=?').get(st.invite) : null;
-      const back = (ok, msg, name) => { res.writeHead(302, { Location: inv ? '/salla-connected.html?' + new URLSearchParams({ ok: ok ? '1' : '0', msg: msg || '', store: name || '' })
+      // تثبيت مباشر: صاحب المتجر وافق على التطبيق من لوحة سلة، فتعيده سلة إلى هنا بكود بدون state
+      const install = !q.get('state') && !!q.get('code');
+      const back = (ok, msg, name) => { res.writeHead(302, { Location: inv || install ? '/salla-connected.html?' + new URLSearchParams({ ok: ok ? '1' : '0', msg: msg || '', store: name || '' })
         : '/#settings?' + new URLSearchParams({ conn: 'salla', ok: ok ? '1' : '0', msg: msg || '' }) }); res.end(); };
-      if (!st || st.p !== 'salla' || st.exp < Date.now() || (inv ? (inv.used || inv.exp < Date.now()) : (!lu || st.u !== lu.id))) return back(false, 'انتهت مهلة الربط، حاول مرة أخرى');
-      const by = inv ? inv.by : lu.id;
+      if (!install && (!st || st.p !== 'salla' || st.exp < Date.now()) || (!install && (inv ? (inv.used || inv.exp < Date.now()) : (!lu || st.u !== lu.id)))) return back(false, 'انتهت مهلة الربط، حاول مرة أخرى');
+      const by = inv ? inv.by : install ? 'salla' : lu.id;
       try {
         const data = await S.exchange(q); connStore.set('salla:' + data.merchantId, data, by);
-        audit(req, by, 'platform_connect', { platform: 'salla', name: data.name || data.merchantId, via: inv ? 'client_link' : 'admin' }, inv?.client || null);
+        audit(req, by, 'platform_connect', { platform: 'salla', name: data.name || data.merchantId, via: inv ? 'client_link' : install ? 'store_install' : 'admin' }, inv?.client || null);
         if (inv) {
           db.prepare('UPDATE salla_invites SET used=? WHERE token=?').run(new Date().toISOString(), inv.token);
           const row = inv.client && db.prepare('SELECT data FROM docs WHERE path=?').get('clients/' + inv.client);
