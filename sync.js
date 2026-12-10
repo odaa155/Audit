@@ -1,4 +1,5 @@
 import { syncEdits } from './edits-sync.js';
+import { syncStore } from './salla.js';
 // جلب الأرقام اليومية من Meta وTikTok وSnapchat على الخادم وتخزينها في جدول daily
 const pad = n => String(n).padStart(2, '0');
 const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -77,6 +78,9 @@ export async function syncClient({ db, P, connStore, bump, clientId, month, by =
     if (!old && !data.spend && !data.sales && !data.orders) continue;
     db.prepare('INSERT INTO docs(path,col,id,data) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET data=excluded.data').run(key, 'daily', id, JSON.stringify(data)); writes++;
   }
+  // مبيعات المتجر الفعلية من سلة (إن كان للعميل متجر مربوط)
+  const st = await syncStore({ db, connStore, clientId, client, since, until, month, by });
+  if (st) { results.push(st); writes += st.writes; }
   const fresh = JSON.parse(db.prepare('SELECT data FROM docs WHERE path=?').get('clients/' + clientId).data);
   fresh.lastSync = { at: new Date().toISOString(), by, month, ok: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length };
   db.prepare('UPDATE docs SET data=? WHERE path=?').run(JSON.stringify(fresh), 'clients/' + clientId);
@@ -96,7 +100,7 @@ export function startAutoSync(ctx, everyMs = 3 * 3600e3) {
       const now = new Date(), cur = isoOf(now).slice(0, 7);
       const months = [cur]; if (now.getDate() <= 3) months.push(isoOf(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7));
       for (const r of ctx.db.prepare('SELECT id,data FROM docs WHERE col=?').all('clients')) {
-        if (!(JSON.parse(r.data).accounts || []).some(a => a.via === 'api')) continue;
+        const cd = JSON.parse(r.data); if (!(cd.accounts || []).some(a => a.via === 'api') && !cd.salla?.merchantId) continue;
         for (const m of months) {
           try { const o = await syncClient({ ...ctx, clientId: r.id, month: m }); console.log('autosync', r.id, m, 'writes', o.writes); }
           catch (e) { console.error('autosync', r.id, m, e.message); }

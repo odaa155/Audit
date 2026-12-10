@@ -1,5 +1,5 @@
 // Accounts & clients: manage clients, add ad accounts to the selected client (from connected platforms or manually).
-import { api, busy, $, el, icon, slug, initial, platChip, PMAP, FX_DEFAULT, fillPlatSelect, fillCurSelect, toast, openDialog, closeDialog, confirmDialog, emptyState, notice } from "../lib.js";
+import { api, busy, $, el, icon, slug, initial, platChip, PMAP, FX_DEFAULT, fillPlatSelect, fillCurSelect, toast, openDialog, closeDialog, confirmDialog, emptyState, notice, timeAgo, sallaInvite } from "../lib.js";
 import { runSync } from "./performance.js";
 import { state, hooks, client, cur, guard, safe, isAdmin, callMcp, mcpErrorText } from "../store.js";
 
@@ -16,6 +16,14 @@ export function init() {
   $("openAddAcc").addEventListener("click", () => openAddAccount());
   $("addManualAcc").addEventListener("click", addManual);
   for (const id of ["mId", "mName"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") addManual(); });
+}
+
+let sallaLoading = false;
+export function enter() { loadSalla(); }
+async function loadSalla() {
+  if (sallaLoading) return; sallaLoading = true;
+  try { state.salla = await api("/api/salla/stores"); } catch (_) { state.salla = state.salla || null; }
+  sallaLoading = false; renderSalla(client());
 }
 
 export function render() {
@@ -66,9 +74,62 @@ export function render() {
     t.append(tb);
   }
   renderConnectors();
+  renderSalla(c);
+  if (!state.salla && !sallaLoading) loadSalla();
   if ($("addAccDlg").open) { if (!c) closeDialog("addAccDlg"); else refreshAddList(); }
   if (c && !$("alertRules").contains(document.activeElement)) renderAlertRules(c);
 }
+
+// ---------- Salla store for this client: its real orders fill "إجمالي المتجر" every day ----------
+function renderSalla(c) {
+  const box = $("sallaClientCard"); if (!box) return;
+  box.classList.toggle("hidden", !c); box.innerHTML = ""; if (!c) return;
+  const st = state.salla, linked = c.salla, admin = isAdmin();
+  const head = el("div", { class: "card-head", style: "margin:0" }, el("div", {}, el("h3", {}, platChip("salla"), " · متجر العميل"),
+    el("p", { class: "sub" }, "تُسجَّل مبيعات وطلبات المتجر الفعلية يوميًا في \"إجمالي المتجر\"، ويُحسب منها ROAS المتجر. تُستبعد الطلبات الملغاة والمسترجعة وبانتظار الدفع.")));
+  box.append(head);
+  if (linked?.merchantId) {
+    const conn = st?.stores?.find(x => String(x.merchantId) === String(linked.merchantId));
+    head.append(!st ? el("span", { class: "pill plain" }, "…") : conn && !conn.expired ? el("span", { class: "pill good" }, el("span", { class: "dot" }), "مربوط")
+      : el("span", { class: "pill bad" }, el("span", { class: "dot" }), conn ? "انتهى الربط" : "الربط غير موجود"));
+    const sameCur = !linked.currency || linked.currency === cur();
+    const fx = el("input", { type: "number", step: "any", min: "0", value: linked.fx ?? 1, dir: "ltr", style: "width:96px;text-align:left", id: "sallaFx", "aria-label": `سعر تحويل ${linked.currency || ""} إلى ${cur()}` });
+    fx.disabled = !admin || !state.canWrite;
+    fx.addEventListener("change", async () => { if (await saveSalla({ ...linked, fx: +fx.value || 1 })) toast("تم حفظ سعر التحويل", "good"); });
+    const rm = el("button", { type: "button", class: "btn-ghost btn-sm" }, icon("x", "ic sm"), "فك ربط المتجر");
+    rm.disabled = !state.canWrite; if (!admin) rm.classList.add("hidden");
+    rm.addEventListener("click", async () => {
+      if (!await confirmDialog({ title: "فك ربط المتجر عن العميل؟", body: `لن تُجلب مبيعات "${linked.name}" لـ ${c.name} بعد الآن، ولن تُحذف الأرقام المسجلة سابقًا.`, ok: "فك الربط" })) return;
+      if (await saveSalla(null)) toast("تم فك ربط المتجر", "good");
+    });
+    const sync = el("button", { type: "button", class: "btn-sm" }, icon("refresh", "ic sm"), "جلب المبيعات الآن");
+    sync.disabled = !state.canWrite; sync.addEventListener("click", () => busy(sync, () => runSync()));
+    box.append(el("div", { class: "acc" }, el("div", { class: "meta" }, el("b", {}, linked.name || linked.merchantId), el("span", { dir: "ltr" }, [linked.domain, "#" + linked.merchantId, linked.currency].filter(Boolean).join(" · "))),
+      el("div", { class: "tags" }, sameCur && (linked.fx ?? 1) === 1 ? null : el("label", { class: "field", style: "display:flex;align-items:center;gap:8px" }, `التحويل لـ ${cur()}`, fx)), el("div", { class: "actions" }, sync, rm)));
+    if (st && !conn && admin) box.append(notice("warn", "ربط هذا المتجر غير موجود أو تم حذفه. أعد ربطه من ", el("a", { href: "#settings" }, "ربط المنصات"), "."));
+    if (c.lastSync?.at) box.append(el("p", { class: "muted small" }, "آخر جلب: " + timeAgo(c.lastSync.at)));
+    return;
+  }
+  if (!admin) { box.append(el("p", { class: "muted small" }, "لم يربط المدير متجر سلة بهذا العميل. أرقام المتجر تُدخل يدويًا من الأداء اليومي.")); return; }
+  if (!st) { box.append(el("div", { class: "skel", style: "height:54px" })); return; }
+  if (!st.configured && !st.webhook) { box.append(notice("info", "لربط متجر سلة، أدخل بيانات تطبيق سلة أولًا. ", el("a", { href: "#settings", class: "btn btn-sm" }, icon("sliders", "ic sm"), "افتح ربط المنصات"))); return; }
+  const taken = {}; for (const oc of state.clients) if (oc.id !== c.id && oc.salla?.merchantId) taken[oc.salla.merchantId] = oc.name;
+  const sel = el("select", { id: "sallaPick", "aria-label": "اختر متجر سلة" }, el("option", { value: "" }, st.stores.length ? "اختر متجر العميل…" : "لا توجد متاجر مربوطة"),
+    ...st.stores.map(x => el("option", { value: x.merchantId }, `${x.name}${x.domain ? " · " + x.domain : ""}${taken[x.merchantId] ? " (مع " + taken[x.merchantId] + ")" : ""}`)));
+  const add = el("button", { type: "button", class: "btn-primary" }, icon("plus", "ic sm"), "ربط بالعميل");
+  add.disabled = !state.canWrite;
+  add.addEventListener("click", () => busy(add, async () => {
+    const x = st.stores.find(z => String(z.merchantId) === sel.value); if (!x) { toast("اختر متجرًا", "bad"); sel.focus(); return; }
+    const fxv = x.currency && x.currency !== cur() ? (FX_DEFAULT[cur()]?.[x.currency] ?? 1) : 1;
+    if (await saveSalla({ merchantId: String(x.merchantId), name: x.name || "", domain: x.domain || "", currency: x.currency || null, fx: fxv })) { toast(`تم ربط متجر "${x.name}" بـ ${c.name}، وجارٍ جلب المبيعات`, "good"); runSync({ silent: true }); }
+  }));
+  const inv = el("button", { type: "button", class: "btn" }, icon("send", "ic sm"), "رابط ربط لصاحب المتجر");
+  inv.addEventListener("click", () => busy(inv, async () => { try { await sallaInvite(c.id, box); } catch (e) { toast(e.message, "bad"); } }));
+  box.append(el("div", { class: "form-grid" }, el("label", { class: "field span2", for: "sallaPick" }, "متجر سلة", sel), el("div", { class: "actions", style: "align-self:end" }, add,
+    st.configured ? inv : null, st.configured ? el("a", { href: "/api/connect/salla", class: "btn-ghost btn-sm", title: "إذا كانت صلاحيتك على المتجر تسمح بتثبيت التطبيقات" }, icon("link", "ic sm"), "ربط بحسابي") : null)),
+    el("p", { class: "muted small" }, "المتجر ملك العميل؟ أرسل له \"رابط ربط لصاحب المتجر\": يوافق مرة واحدة من حسابه في سلة، ويُربط المتجر بهذا العميل تلقائيًا. الربط قراءة فقط."));
+}
+async function saveSalla(v) { const c = client(); if (!c || !guard()) return false; return await safe(state.db.doc("clients/" + c.id).update({ salla: v }), null); }
 
 // ---------- Telegram alert rules for this client ----------
 const RULE_DEFAULTS = { enabled: true, roasMin: null, roasDays: 3, cpaMax: null, budgetPace: true, targetPace: true, spendStop: true, syncFail: true, daily: false };

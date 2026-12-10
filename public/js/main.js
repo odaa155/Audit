@@ -118,7 +118,7 @@ hooks.renderAll = renderAll;
 const autoSynced = new Set();
 function maybeAutoSync() {
   const c = client(); if (!c || !state.db || !state.canWrite || !state.mcp || !state.loadedClients || state.syncing || !state.range) return;
-  if (!(c.accounts || []).some(a => a.via === "api")) return;
+  if (!(c.accounts || []).some(a => a.via === "api") && !c.salla?.merchantId) return;
   const cm = todayISO().slice(0, 7);
   const months = [...new Set([...monthsIn(prevRange().from, state.range.to), state.month])].filter(m => m <= cm);
   const need = months.filter(ym => {

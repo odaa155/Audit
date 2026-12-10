@@ -36,7 +36,7 @@ async function loadActivity() {
 }
 const userName = id => users.find(u => u.id === id)?.name || state.people?.[id]?.name || id || "—";
 const clientNameOf = id => state.clients.find(c => c.id === id)?.name || id || "";
-const PL = k => ({ meta: "Meta", tiktok: "TikTok", snapchat: "Snapchat" }[k] || k);
+const PL = k => ({ meta: "Meta", tiktok: "TikTok", snapchat: "Snapchat", salla: "سلة" }[k] || k);
 const accList = a => (a || []).map(x => `${PL(x.platform)}: ${x.name || x.id}`).join("، ");
 const money = v => v == null ? "—" : Number(v).toLocaleString("en-US");
 const ACTIONS = {
@@ -51,6 +51,8 @@ const ACTIONS = {
   settings_clear: ["مسح إعدادات منصة", "bad", d => PL(d.platform)],
   platform_connect: ["ربط منصة", "good", d => `${PL(d.platform)}${d.name ? " · " + d.name : ""}`],
   platform_connect_failed: ["فشل ربط منصة", "bad", d => `${PL(d.platform)} · ${d.error || ""}`],
+  salla_invite: ["إنشاء رابط ربط سلة", "neutral", (d, r) => r.client ? clientNameOf(r.client) : ""],
+  platform_disconnect: ["فك ربط منصة", "warn", d => `${PL(d.platform)}${d.name ? " · " + d.name : ""}`],
   client_add: ["إضافة عميل", "neutral", d => d.name || ""],
   client_delete: ["حذف عميل", "bad", d => d.name || ""],
   client_update: ["تعديل عميل", "neutral", d => [d.client, d.name && `الاسم: ${d.name[0]} ← ${d.name[1]}`, d.currency && `العملة: ${d.currency[0]} ← ${d.currency[1]}`, d.fx && d.fx.map(x => `سعر تحويل ${x.account}: ${x.from} ← ${x.to}`).join("، ")].filter(Boolean).join(" · ")],

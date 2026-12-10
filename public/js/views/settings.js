@@ -1,5 +1,5 @@
 // Platform connections (admin): OAuth app credentials + connect/reconnect per platform.
-import { $, el, icon, api, toast, confirmDialog, platChip, busy, PMAP, notice } from "../lib.js";
+import { $, el, icon, api, toast, confirmDialog, platChip, busy, PMAP, notice, timeAgo, sallaInvite } from "../lib.js";
 
 const PL = [
   { k: "meta", id: "META_APP_ID", sec: "META_APP_SECRET", idL: "App ID", secL: "App Secret",
@@ -48,7 +48,63 @@ async function load() {
     }));
     box.append(card);
   }
+  box.append(await sallaCard(s));
   box.append(await telegramCard(s));
+}
+
+// ---------- Salla: one app, many stores (each client's store is connected once, then linked to the client) ----------
+const copyRow = (label, url) => el("div", { class: "field" }, label,
+  el("div", { class: "redir" }, el("code", {}, url),
+    el("button", { class: "btn-sm", type: "button", onclick: () => { navigator.clipboard?.writeText(url); toast("تم النسخ", "good"); } }, icon("copy", "ic sm"), "نسخ")));
+async function sallaCard(s) {
+  const idv = s.keys.SALLA_CLIENT_ID, sv = s.keys.SALLA_CLIENT_SECRET, wv = s.keys.SALLA_WEBHOOK_SECRET, ready = idv.set && sv.set;
+  let st = { stores: [] }; try { st = await api("/api/salla/stores"); } catch (_) {}
+  const n = st.stores.length;
+  const pill = !ready && !wv.set ? el("span", { class: "pill warn" }, el("span", { class: "dot" }), "يحتاج إلى Client ID")
+    : n ? el("span", { class: "pill good" }, el("span", { class: "dot" }), `${n} متجر مربوط`) : el("span", { class: "pill neutral" }, el("span", { class: "dot" }), "جاهز للربط");
+  const iid = el("input", { value: idv.value || "", autocomplete: "off", dir: "ltr", id: "s_SALLA_CLIENT_ID" });
+  const isec = el("input", { type: "password", dir: "ltr", id: "s_SALLA_CLIENT_SECRET", placeholder: sv.set ? sv.value + "  (اتركه فارغًا إن لم ترغب في تغييره)" : "", autocomplete: "new-password" });
+  const iwh = el("input", { type: "password", dir: "ltr", id: "s_SALLA_WEBHOOK_SECRET", placeholder: wv.set ? wv.value + "  (اتركه فارغًا إن لم ترغب في تغييره)" : "اختياري: لطريقة Easy Mode", autocomplete: "new-password" });
+  const save = el("button", { class: "btn-primary", type: "button" }, "حفظ");
+  save.addEventListener("click", () => busy(save, async () => {
+    const body = { SALLA_CLIENT_ID: iid.value, SALLA_CLIENT_SECRET: isec.value, SALLA_WEBHOOK_SECRET: iwh.value };
+    if (!body.SALLA_CLIENT_ID.trim() && !wv.set && !body.SALLA_WEBHOOK_SECRET.trim()) { toast("أدخل Client ID", "bad"); iid.focus(); return; }
+    if (body.SALLA_CLIENT_ID.trim() && !sv.set && !body.SALLA_CLIENT_SECRET.trim()) { toast("أدخل Client Secret", "bad"); isec.focus(); return; }
+    try { await api("/api/settings", { method: "PUT", body: JSON.stringify(body) }); toast('تم حفظ إعدادات سلة. اضغط "ربط متجر سلة".', "good"); load(); } catch (e) { toast(e.message, "bad"); }
+  }));
+  const list = el("div", { class: "acc-list" });
+  if (!n) list.append(el("p", { class: "muted small" }, "لا توجد متاجر مربوطة بعد. اربط متجر كل عميل مرة واحدة، ثم اختره للعميل من صفحة الحسابات والعملاء."));
+  for (const x of st.stores) {
+    const rm = el("button", { type: "button", class: "btn-ghost btn-sm", "aria-label": `فك ربط ${x.name}` }, icon("x", "ic sm"), "فك الربط");
+    rm.addEventListener("click", async () => {
+      if (!await confirmDialog({ title: `فك ربط متجر ${x.name}؟`, body: "سيتوقف جلب مبيعات هذا المتجر. الأرقام المسجلة سابقًا لن تُحذف.", ok: "فك الربط" })) return;
+      try { await api("/api/salla/stores?id=" + encodeURIComponent(x.merchantId), { method: "DELETE" }); toast("تم فك الربط", "good"); load(); } catch (e) { toast(e.message, "bad"); }
+    });
+    list.append(el("div", { class: "acc" }, el("div", { class: "meta" }, el("b", {}, x.name || x.merchantId),
+      el("span", { dir: "ltr" }, [x.domain, "#" + x.merchantId, x.currency].filter(Boolean).join(" · "))),
+      el("div", { class: "tags" }, x.expired ? el("span", { class: "pill bad" }, "انتهى الربط") : el("span", { class: "pill good" }, "مربوط"), x.at ? el("span", { class: "muted small" }, timeAgo(x.at)) : null), rm));
+  }
+  return el("section", { class: "card pad-lg", id: "salla", style: "display:grid;gap:16px" },
+    el("div", { class: "card-head", style: "margin:0" }, el("h2", {}, platChip("salla"), el("span", { class: "muted small", style: "font-weight:400" }, " · مبيعات المتجر الفعلية")), pill),
+    el("p", { class: "muted small" }, "تُجلب طلبات المتجر كل 3 ساعات وتُسجَّل في \"إجمالي المتجر\" لكل يوم، لتقارن مبيعات المتجر الحقيقية بما تسجله المنصات ويُحسب ROAS المتجر. لا تُحسب الطلبات الملغاة والمسترجعة وبانتظار الدفع."),
+    copyRow("Callback URL (الصقه في إعدادات تطبيق سلة)", s.redirects.salla),
+    el("div", { class: "form-grid" }, el("label", { class: "field", for: iid.id }, "Client ID", iid), el("label", { class: "field", for: isec.id }, "Client Secret", isec)),
+    el("div", { class: "actions" }, save,
+      ready ? el("a", { href: "/api/connect/salla", class: "btn" }, icon("link", "ic sm"), "ربط متجر سلة") : null,
+      ready ? (() => { const b = el("button", { type: "button", class: "btn" }, icon("send", "ic sm"), "رابط ربط لصاحب المتجر"); b.addEventListener("click", () => busy(b, async () => { try { await sallaInvite(null, b.closest("section")); } catch (e) { toast(e.message, "bad"); } })); return b; })() : null,
+      ready || wv.set ? el("button", { class: "btn-danger", type: "button", onclick: () => reset({ k: "salla" }) }, "مسح الإعدادات") : null),
+    el("div", { style: "display:grid;gap:8px" }, el("h3", {}, "المتاجر المربوطة"), list),
+    el("details", { class: "more" }, el("summary", {}, "كيف أنشئ تطبيق سلة وأحصل على Client ID؟"), el("ol", { class: "steps" },
+      el("li", {}, "ادخل إلى portal.salla.partners وسجّل حساب شريك (مجاني)، ثم My Apps ← Create App واختر Private App (تطبيق خاص)."),
+      el("li", {}, "في App Scopes اختر صلاحية القراءة فقط (Read) للطلبات Orders ولبيانات المتجر Store/Settings."),
+      el("li", {}, "في App Settings اختر طريقة الربط Custom Mode، والصق Callback URL الموضح أعلاه في OAuth Redirect URL."),
+      el("li", {}, "انسخ Client ID وClient Secret وأدخلهما هنا."),
+      el("li", {}, "المتجر ملك العميل: من الحسابات والعملاء اضغط \"رابط ربط لصاحب المتجر\" وأرسله له؛ يوافق من حسابه في سلة ويُربط المتجر بالعميل تلقائيًا. لو صلاحيتك على المتجر تسمح بتثبيت التطبيقات، تقدر تضغط \"ربط متجر سلة\" بنفسك."),
+      el("li", {}, "كرر \"ربط متجر سلة\" لكل متجر عميل، ثم من الحسابات والعملاء اختر متجر كل عميل."))),
+    el("details", { class: "more" }, el("summary", {}, "طريقة بديلة: Easy Mode (عبر Webhook)"),
+      el("p", { class: "muted small" }, "إذا اخترت Easy Mode في تطبيق سلة، ترسل سلة توكن المتجر تلقائيًا عند تثبيت التطبيق على المتجر. الصق الرابط التالي في Webhook URL، وانسخ Webhook Secret من إعدادات التطبيق والصقه هنا."),
+      copyRow("Webhook URL", s.redirects.sallaWebhook),
+      el("label", { class: "field", for: iwh.id }, "Webhook Secret", iwh)));
 }
 
 async function telegramCard(s) {
@@ -80,6 +136,6 @@ async function telegramCard(s) {
 }
 
 async function reset(p) {
-  if (!await confirmDialog({ title: "مسح إعدادات الربط؟", body: `سيُحذف App ID وSecret وربط ${PMAP[p.k]?.label || "Telegram"}، وسيتوقف جلب الأرقام من هذه المنصة حتى تعيد ربطها.`, ok: "مسح" })) return;
+  if (!await confirmDialog({ title: "مسح إعدادات الربط؟", body: p.k === "salla" ? "سيُحذف Client ID وSecret وربط كل متاجر سلة، وسيتوقف جلب مبيعات المتاجر حتى تعيد ربطها." : `سيُحذف App ID وSecret وربط ${PMAP[p.k]?.label || "Telegram"}، وسيتوقف جلب الأرقام من هذه المنصة حتى تعيد ربطها.`, ok: "مسح" })) return;
   try { await api("/api/settings?platform=" + p.k, { method: "DELETE" }); toast("تم الحذف", "good"); load(); } catch (e) { toast(e.message, "bad"); }
 }
