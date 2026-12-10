@@ -8,6 +8,9 @@ export const PLATFORMS = [
   { key: "apple",    label: "Apple Search Ads", color: "#8a8f9c" }
 ];
 export const PMAP = Object.fromEntries(PLATFORMS.map(p => [p.key, p]));
+// Salla is a store (real sales), not an ad platform: kept out of PLATFORMS so it never shows in ad-account pickers
+export const SALLA = { key: "salla", label: "سلة", color: "#004d5a" };
+PMAP.salla = SALLA;
 export const ALIASES = { google: "google", "google ads": "google", meta: "meta", instagram: "meta", facebook: "meta", fb: "meta", ig: "meta", snapchat: "snapchat", snap: "snapchat", tiktok: "tiktok", "tik tok": "tiktok", apple: "apple", "apple search ads": "apple", asa: "apple" };
 export const MONTHS_AR = ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"];
 export const MONTHS_EN = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];

@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import * as P from './platforms.js';
+import * as S from './salla.js';
 import { syncClient, startAutoSync } from './sync.js';
 import { createTelegram } from './telegram.js';
 
@@ -43,9 +44,9 @@ const audit = (req, user, action, detail = {}, client = null) => {
     if (++auditN % 200 === 0) db.prepare('DELETE FROM audit WHERE at < ?').run(new Date(Date.now() - 180 * 864e5).toISOString());
   } catch (e) { console.error('audit', e.message); }
 };
-const SETTING_KEYS = { META_APP_ID: 0, META_APP_SECRET: 1, TIKTOK_APP_ID: 0, TIKTOK_APP_SECRET: 1, SNAP_CLIENT_ID: 0, SNAP_CLIENT_SECRET: 1, TELEGRAM_BOT_TOKEN: 1 };
+const SETTING_KEYS = { META_APP_ID: 0, META_APP_SECRET: 1, TIKTOK_APP_ID: 0, TIKTOK_APP_SECRET: 1, SNAP_CLIENT_ID: 0, SNAP_CLIENT_SECRET: 1, SALLA_CLIENT_ID: 0, SALLA_CLIENT_SECRET: 1, SALLA_WEBHOOK_SECRET: 1, TELEGRAM_BOT_TOKEN: 1 };
 const getSetting = k => { const r = db.prepare('SELECT v FROM settings WHERE k=?').get(k); return r ? r.v : null; };
-P.setConfigSource(getSetting);
+P.setConfigSource(getSetting); S.setConfigSource(getSetting);
 const tg = createTelegram({ db, getSetting, getUser });
 const onSynced = (clientId, month, results) => { if (month === new Date().toISOString().slice(0, 7) || month === new Date(Date.now() - 864e5).toISOString().slice(0, 7)) return tg.runClient(clientId, results).catch(e => console.error('tg alerts', e.message)); };
 const pub = u => ({ id: u.id, name: u.name, role: u.role, clients: u.clients });
@@ -74,6 +75,8 @@ function auditDoc(req, me, col, id, before, after) {
     if (removed.length) audit(req, me.id, 'accounts_unlink', { client: after.name, accounts: removed }, id);
     const ch = {}; if (before.name !== after.name) ch.name = [before.name, after.name]; if (before.currency !== after.currency) ch.currency = [before.currency, after.currency];
     for (const [k, x] of a) { const o = b.get(k); if (o && (+o.fx || 1) !== (+x.fx || 1)) (ch.fx = ch.fx || []).push({ account: x.name || x.accountId, from: +o.fx || 1, to: +x.fx || 1 }); }
+    const sb = before.salla?.merchantId || null, sa = after.salla?.merchantId || null;
+    if (sb !== sa) audit(req, me.id, sa ? 'accounts_link' : 'accounts_unlink', { client: after.name, accounts: [{ platform: 'salla', id: sa || sb, name: (sa ? after : before).salla?.name || '' }] }, id);
     if (Object.keys(ch).length) audit(req, me.id, 'client_update', { client: after.name, ...ch }, id);
     return;
   }
@@ -88,6 +91,9 @@ function auditDoc(req, me, col, id, before, after) {
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 const send = (res, code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(obj)); };
+const rawBody = req => new Promise((ok, bad) => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 5e6) req.destroy(); else ch.push(c); }); req.on('end', () => ok(Buffer.concat(ch))); req.on('error', bad); });
+const sallaStores = () => db.prepare("SELECT platform,data,by,at FROM connections WHERE platform LIKE 'salla:%'").all().map(r => { const d = JSON.parse(r.data);
+  return { merchantId: d.merchantId, name: d.name, domain: d.domain, currency: d.currency, mode: d.mode, expired: !!(d.expires_at && Date.now() > d.expires_at && !d.refresh_token), by: r.by, at: r.at }; });
 const body = req => new Promise((ok, bad) => { let b = ''; req.on('data', c => { b += c; if (b.length > 5e6) req.destroy(); });
   req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch (e) { bad(e); } }); });
 
@@ -116,6 +122,17 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/telegram/hook' && req.method === 'POST') {
       if (!tg.checkSecret(req.headers['x-telegram-bot-api-secret-token'])) return send(res, 403, { error: 'forbidden' });
       const u = await body(req); tg.receive(u); return send(res, 200, { ok: true });
+    }
+    // Salla webhook (Easy Mode): سلة ترسل توكن المتجر عند تثبيت التطبيق
+    if (p === '/api/salla/webhook' && req.method === 'POST') {
+      const raw = await rawBody(req);
+      if (!S.verifyWebhook(raw, req.headers)) return send(res, 401, { error: 'bad signature' });
+      let evt; try { evt = JSON.parse(raw.toString('utf8')); } catch { return send(res, 400, { error: 'json' }); }
+      try {
+        if (evt.event === 'app.store.authorize') { const d = await S.fromWebhook(evt); connStore.set('salla:' + d.merchantId, d, 'salla'); audit(req, null, 'platform_connect', { platform: 'salla', name: d.name || d.merchantId }); }
+        if (evt.event === 'app.uninstalled' && evt.merchant) { db.prepare('DELETE FROM connections WHERE platform=?').run('salla:' + evt.merchant); audit(req, null, 'platform_disconnect', { platform: 'salla', name: String(evt.merchant) }); }
+      } catch (e) { console.error('salla webhook', e.message); }
+      return send(res, 200, { ok: true });
     }
     if (p.startsWith('/api/')) {
       const me = sessionUser(req); if (!me) return send(res, 401, { error: 'login required' });
@@ -187,19 +204,45 @@ const server = http.createServer(async (req, res) => {
         if (me.role !== 'admin') return send(res, 403, { error: 'admins only' });
         if (req.method === 'GET') return send(res, 200, { keys: Object.fromEntries(Object.entries(SETTING_KEYS).map(([k, secret]) => { const v = getSetting(k) || '';
           return [k, secret ? { set: !!v, value: v ? '••••••••' + v.slice(-4) : '' } : { set: !!v, value: v }]; })),
-          redirects: { meta: P.cb('meta'), tiktok: P.cb('tiktok'), snapchat: P.cb('snapchat') } });
+          redirects: { meta: P.cb('meta'), tiktok: P.cb('tiktok'), snapchat: P.cb('snapchat'), salla: S.callbackUrl(), sallaWebhook: S.webhookUrl() } });
         if (req.method === 'PUT') { const b = await body(req);
           for (const [k, v] of Object.entries(b || {})) { if (!(k in SETTING_KEYS) || typeof v !== 'string') continue; const t = v.trim(); if (!t) continue;
             db.prepare('INSERT INTO settings(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v').run(k, t); }
           audit(req, me.id, 'settings_update', { keys: Object.keys(b || {}).filter(k => k in SETTING_KEYS && String(b[k] || '').trim()) });
           return send(res, 200, { ok: true }); }
-        if (req.method === 'DELETE') { const plat = { meta: ['META_APP_ID', 'META_APP_SECRET'], tiktok: ['TIKTOK_APP_ID', 'TIKTOK_APP_SECRET'], snapchat: ['SNAP_CLIENT_ID', 'SNAP_CLIENT_SECRET'], telegram: ['TELEGRAM_BOT_TOKEN'] }[q.get('platform')];
+        if (req.method === 'DELETE') { const plat = { meta: ['META_APP_ID', 'META_APP_SECRET'], tiktok: ['TIKTOK_APP_ID', 'TIKTOK_APP_SECRET'], snapchat: ['SNAP_CLIENT_ID', 'SNAP_CLIENT_SECRET'], salla: ['SALLA_CLIENT_ID', 'SALLA_CLIENT_SECRET', 'SALLA_WEBHOOK_SECRET'], telegram: ['TELEGRAM_BOT_TOKEN'] }[q.get('platform')];
           if (!plat) return send(res, 400, { error: 'platform' }); for (const k of plat) db.prepare('DELETE FROM settings WHERE k=?').run(k);
-          db.prepare('DELETE FROM connections WHERE platform=?').run(q.get('platform')); audit(req, me.id, 'settings_clear', { platform: q.get('platform') }); return send(res, 200, { ok: true }); }
+          db.prepare('DELETE FROM connections WHERE platform=?').run(q.get('platform')); if (q.get('platform') === 'salla') db.prepare("DELETE FROM connections WHERE platform LIKE 'salla:%'").run(); audit(req, me.id, 'settings_clear', { platform: q.get('platform') }); return send(res, 200, { ok: true }); }
       }
       if (p === '/api/connections') {
         return send(res, 200, Object.fromEntries(Object.entries(P.PLATFORMS).map(([k, v]) => { const c = connStore.get(k);
           return [k, { configured: v.configured(), connected: !!c, name: c?.name || '', expired: !!(c && k === 'meta' && c.expires_at && Date.now() > c.expires_at), expiresAt: c?.expires_at || null, isAdmin: me.role === 'admin' }]; })));
+      }
+      if (p === '/api/salla/stores') {
+        if (req.method === 'GET') {
+          let stores = sallaStores();
+          if (me.role !== 'admin') { const mine = new Set(); for (const r of db.prepare('SELECT id,data FROM docs WHERE col=?').all('clients')) if (me.clients.includes(r.id)) { const m = JSON.parse(r.data).salla?.merchantId; if (m) mine.add(String(m)); } stores = stores.filter(x => mine.has(String(x.merchantId))); }
+          return send(res, 200, { configured: S.configured(), webhook: !!getSetting('SALLA_WEBHOOK_SECRET'), isAdmin: me.role === 'admin', stores });
+        }
+        if (req.method === 'DELETE') {
+          if (me.role !== 'admin') return send(res, 403, { error: 'admins only' });
+          const id = String(q.get('id') || ''); const n = db.prepare('DELETE FROM connections WHERE platform=?').run('salla:' + id).changes;
+          if (n) audit(req, me.id, 'platform_disconnect', { platform: 'salla', name: id });
+          return send(res, n ? 200 : 404, n ? { ok: true } : { error: 'not found' });
+        }
+      }
+      if (p === '/api/connect/salla') {
+        if (me.role !== 'admin') return send(res, 403, { error: 'الربط متاح للمدير فقط' });
+        if (!S.configured()) return send(res, 400, { error: 'لم يتم إدخال Client ID لتطبيق سلة' });
+        const st = S.newState(); oauthStates.set(st, { p: 'salla', u: me.id, exp: Date.now() + 15 * 60000 });
+        res.writeHead(302, { Location: S.authUrl(st) }); return res.end();
+      }
+      if (p === '/api/oauth/salla/callback') {
+        const st = oauthStates.get(q.get('state')); oauthStates.delete(q.get('state'));
+        const back = (ok, msg) => { res.writeHead(302, { Location: '/#settings?' + new URLSearchParams({ conn: 'salla', ok: ok ? '1' : '0', msg: msg || '' }) }); res.end(); };
+        if (!st || st.p !== 'salla' || st.exp < Date.now() || st.u !== me.id) return back(false, 'انتهت مهلة الربط، حاول مرة أخرى');
+        try { const data = await S.exchange(q); connStore.set('salla:' + data.merchantId, data, me.id); audit(req, me.id, 'platform_connect', { platform: 'salla', name: data.name || data.merchantId }); return back(true); }
+        catch (e) { console.error('oauth salla', e.message); audit(req, me.id, 'platform_connect_failed', { platform: 'salla', error: String(e.message).slice(0, 200) }); return back(false, e.message); }
       }
       const mConnect = p.match(/^\/api\/connect\/(meta|tiktok|snapchat)$/);
       if (mConnect) {
@@ -262,6 +305,7 @@ const server = http.createServer(async (req, res) => {
           if (col === 'clients' && cur && !isAdmin) {
             const keys = x => JSON.stringify((x.accounts || []).map(a => a.platform + ':' + a.accountId).sort());
             if (keys(d) !== keys(curData)) return send(res, 403, { error: 'ربط الحسابات بالعملاء متاح للمدير فقط' });
+            if (String(d.salla?.merchantId || '') !== String(curData.salla?.merchantId || '') || (+d.salla?.fx || 1) !== (+curData.salla?.fx || 1)) return send(res, 403, { error: 'ربط متجر سلة متاح للمدير فقط' });
           }
           db.prepare('INSERT INTO docs(path,col,id,data) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET data=excluded.data').run(key, col, id, JSON.stringify(d)); bump();
           auditDoc(req, me, col, id, curData, d);

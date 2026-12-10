@@ -8,7 +8,7 @@ const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&
 const n0 = v => (v == null || !isFinite(v)) ? '-' : Math.round(v).toLocaleString('en-US');
 const n2 = v => (v == null || !isFinite(v)) ? '-' : v.toFixed(2);
 const pct = v => (v == null || !isFinite(v)) ? '-' : Math.round(v * 100) + '%';
-const PL = { meta: 'Meta', tiktok: 'TikTok', snapchat: 'Snapchat', google: 'Google', apple: 'Apple' };
+const PL = { meta: 'Meta', tiktok: 'TikTok', snapchat: 'Snapchat', google: 'Google', apple: 'Apple', salla: 'متجر سلة' };
 const localNow = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, hour: +p.hour }; };
 const addDays = (iso, k) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + k); return d.toISOString().slice(0, 10); };
 const daysIn = ym => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };

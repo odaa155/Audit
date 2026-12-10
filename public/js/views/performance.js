@@ -52,7 +52,7 @@ function setEntryTab(tab) {
   $("entryStore").classList.toggle("hidden", tab !== "store");
 }
 
-const hasApiAcc = c => (c?.accounts || []).some(a => a.via === "api");
+const hasApiAcc = c => (c?.accounts || []).some(a => a.via === "api") || !!c?.salla?.merchantId;
 
 export function render() {
   const c = client(), md = rangeData(state.range.from, state.range.to), C = cur();
@@ -113,7 +113,7 @@ export function render() {
     }
     if (showTotal) tb.append(el("tr", { class: rowClass("total") }, dateCell(), el("td", {}, "إجمالي اليوم"), ...metricCells(sp, sa, or, vi, mOpt)));
     if (s) {
-      const tr = el("tr", { class: rowClass("store click"), tabindex: "0", title: "اضغط للتعديل" }, dateCell(), el("td", {}, "إجمالي المتجر"), ...metricCells(sp, +s.sales, +s.orders, 0, sOpt));
+      const tr = el("tr", { class: rowClass("store click"), tabindex: "0", title: s.source === "salla" ? "مجلوب من سلة · أي تعديل يدوي يُستبدل في الجلب التالي" : "اضغط للتعديل" }, dateCell(), el("td", {}, "إجمالي المتجر", s.source === "salla" ? el("span", { class: "pill plain src", title: "مجلوب من متجر سلة" }, "سلة") : null), ...metricCells(sp, +s.sales, +s.orders, 0, sOpt));
       const load = () => loadStore(s); tr.addEventListener("click", load); tr.addEventListener("keydown", e => { if (e.key === "Enter") load(); }); tb.append(tr);
     }
   }
@@ -238,7 +238,7 @@ export async function runSync({ silent = false, months } = {}) {
     try {
       const o = await api("/api/sync", { method: "POST", body: JSON.stringify({ clientId: c.id, month: ym }) });
       if (!out) out = { results: o.results.map(r => ({ ...r })), writes: o.writes };
-      else { out.writes += o.writes; o.results.forEach((r, k) => { const t = out.results[k]; if (!t) return; if (r.ok && t.ok) t.spend += r.spend; else if (!r.ok) Object.assign(t, r); }); }
+      else { out.writes += o.writes; o.results.forEach((r, k) => { const t = out.results[k]; if (!t) return; if (r.ok && t.ok) { t.spend += r.spend; if (r.platform === "salla") { t.sales += r.sales; t.orders += r.orders; } } else if (!r.ok) Object.assign(t, r); }); }
     } catch (e) { if (!silent) toast(e.message, "bad"); }
   }
   btn.classList.remove("loading"); setSyncing(false);
@@ -257,7 +257,7 @@ function drawSyncResult() {
   const logBox = $("syncLog"); logBox.innerHTML = "";
   $("syncTitle").textContent = r.results.length ? `آخر جلب لأرقام ${r.label}: تم تحديث ${r.writes} سطر` : "لا توجد حسابات مربوطة بالمنصات لهذا العميل";
   for (const x of r.results) logBox.append(el("div", {}, platChip(x.platform), el("span", {}, x.name || x.accountId),
-    x.ok ? el("span", { class: "pill good" }, icon("check", "ic sm"), `تم · الصرف ${fmt0(x.spend)} ${cur()}`) : el("span", { class: "pill bad", style: "white-space:normal" }, ERR_TEXT(x))));
+    x.ok ? el("span", { class: "pill good" }, icon("check", "ic sm"), x.platform === "salla" ? `تم · مبيعات ${fmt0(x.sales)} ${cur()} · ${fmt0(x.orders)} طلب` : `تم · الصرف ${fmt0(x.spend)} ${cur()}`) : el("span", { class: "pill bad", style: "white-space:normal" }, ERR_TEXT(x))));
   if (r.results.some(x => x.platform === "snapchat")) logBox.append(el("p", { class: "muted small" }, "تُحسب أرقام Snapchat على 28 يومًا للسحب ويوم واحد للمشاهدة، وأرقام Meta حسب إعداد الإسناد في الحساب."));
 }
 async function sync() { if (!guard()) return; await runSync(); }
