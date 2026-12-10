@@ -51,6 +51,7 @@ const ACTIONS = {
   settings_clear: ["مسح إعدادات منصة", "bad", d => PL(d.platform)],
   platform_connect: ["ربط منصة", "good", d => `${PL(d.platform)}${d.name ? " · " + d.name : ""}`],
   platform_connect_failed: ["فشل ربط منصة", "bad", d => `${PL(d.platform)} · ${d.error || ""}`],
+  salla_invite: ["إنشاء رابط ربط سلة", "neutral", (d, r) => r.client ? clientNameOf(r.client) : ""],
   platform_disconnect: ["فك ربط منصة", "warn", d => `${PL(d.platform)}${d.name ? " · " + d.name : ""}`],
   client_add: ["إضافة عميل", "neutral", d => d.name || ""],
   client_delete: ["حذف عميل", "bad", d => d.name || ""],

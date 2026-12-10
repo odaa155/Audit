@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ربط متجر سلة · audit</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Readex+Pro:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/app.css">
+<style>.doc{max-width:560px;margin:0 auto;padding:64px 20px;display:grid;gap:18px}.doc .card{display:grid;gap:12px;line-height:1.9;text-align:center}</style>
+</head><body><div class="doc">
+<section class="card pad-lg" id="box" aria-live="polite"></section>
+<p class="muted small" style="text-align:center">audit يقرأ الطلبات وبيانات المتجر فقط (قراءة فقط)، ولا يعدّل أي شيء في متجرك. يمكنك إلغاء الربط في أي وقت بحذف التطبيق من لوحة تحكم سلة ← التطبيقات المثبتة. <a href="/privacy.html">سياسة الخصوصية</a></p>
+</div>
+<script>
+const q = new URLSearchParams(location.search), ok = q.get('ok') === '1', box = document.getElementById('box');
+const h = document.createElement('h1'), p = document.createElement('p');
+h.textContent = ok ? 'تم ربط متجرك بنجاح ✅' : 'تعذّر ربط المتجر';
+p.textContent = ok ? `تم ربط ${q.get('store') || 'المتجر'} بنجاح. يمكنك إغلاق هذه الصفحة.` : (q.get('msg') || 'حاول مرة أخرى، أو اطلب رابطًا جديدًا من فريق الإعلانات.');
+box.append(h, p);
+</script>
+</body></html>

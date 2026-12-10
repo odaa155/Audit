@@ -1,5 +1,5 @@
 // Accounts & clients: manage clients, add ad accounts to the selected client (from connected platforms or manually).
-import { api, busy, $, el, icon, slug, initial, platChip, PMAP, FX_DEFAULT, fillPlatSelect, fillCurSelect, toast, openDialog, closeDialog, confirmDialog, emptyState, notice, timeAgo } from "../lib.js";
+import { api, busy, $, el, icon, slug, initial, platChip, PMAP, FX_DEFAULT, fillPlatSelect, fillCurSelect, toast, openDialog, closeDialog, confirmDialog, emptyState, notice, timeAgo, sallaInvite } from "../lib.js";
 import { runSync } from "./performance.js";
 import { state, hooks, client, cur, guard, safe, isAdmin, callMcp, mcpErrorText } from "../store.js";
 
@@ -123,8 +123,11 @@ function renderSalla(c) {
     const fxv = x.currency && x.currency !== cur() ? (FX_DEFAULT[cur()]?.[x.currency] ?? 1) : 1;
     if (await saveSalla({ merchantId: String(x.merchantId), name: x.name || "", domain: x.domain || "", currency: x.currency || null, fx: fxv })) { toast(`تم ربط متجر "${x.name}" بـ ${c.name}، وجارٍ جلب المبيعات`, "good"); runSync({ silent: true }); }
   }));
+  const inv = el("button", { type: "button", class: "btn" }, icon("send", "ic sm"), "رابط ربط لصاحب المتجر");
+  inv.addEventListener("click", () => busy(inv, async () => { try { await sallaInvite(c.id, box); } catch (e) { toast(e.message, "bad"); } }));
   box.append(el("div", { class: "form-grid" }, el("label", { class: "field span2", for: "sallaPick" }, "متجر سلة", sel), el("div", { class: "actions", style: "align-self:end" }, add,
-    st.configured ? el("a", { href: "/api/connect/salla", class: "btn" }, icon("link", "ic sm"), "ربط متجر جديد") : null)));
+    st.configured ? inv : null, st.configured ? el("a", { href: "/api/connect/salla", class: "btn-ghost btn-sm", title: "إذا كانت صلاحيتك على المتجر تسمح بتثبيت التطبيقات" }, icon("link", "ic sm"), "ربط بحسابي") : null)),
+    el("p", { class: "muted small" }, "المتجر ملك العميل؟ أرسل له \"رابط ربط لصاحب المتجر\": يوافق مرة واحدة من حسابه في سلة، ويُربط المتجر بهذا العميل تلقائيًا. الربط قراءة فقط."));
 }
 async function saveSalla(v) { const c = client(); if (!c || !guard()) return false; return await safe(state.db.doc("clients/" + c.id).update({ salla: v }), null); }
 

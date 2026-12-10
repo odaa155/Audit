@@ -120,3 +120,14 @@ export async function api(url, opts = {}) {
   if (!r.ok) throw new Error(j.error || "حدثت مشكلة");
   return j;
 }
+
+// Salla: a one-time link the store owner opens to approve the connection themselves (valid 7 days)
+export async function sallaInvite(clientId, into) {
+  const r = await api("/api/salla/invite", { method: "POST", body: JSON.stringify({ clientId: clientId || null }) });
+  navigator.clipboard?.writeText(r.url).catch(() => {});
+  const box = el("div", { class: "notice info" }, icon("info"), el("div", { style: "display:grid;gap:8px" },
+    el("span", {}, "أرسل هذا الرابط لصاحب المتجر. يفتحه ويسجّل الدخول في سلة ويوافق، فيُربط متجره" + (clientId ? " بهذا العميل" : "") + " تلقائيًا. صالح 7 أيام ولمرة واحدة. (تم نسخه)"),
+    el("div", { class: "redir" }, el("code", {}, r.url), el("button", { class: "btn-sm", type: "button", onclick: () => { navigator.clipboard?.writeText(r.url); toast("تم نسخ الرابط", "good"); } }, icon("copy", "ic sm"), "نسخ"))));
+  into.querySelector(".salla-invite")?.remove(); box.classList.add("salla-invite"); into.append(box);
+  toast("تم إنشاء رابط الربط ونسخه", "good");
+}

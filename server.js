@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS connections (platform TEXT PRIMARY KEY, data TEXT NOT NULL, by TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, user TEXT, action TEXT NOT NULL, client TEXT, detail TEXT, ip TEXT);
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
+CREATE TABLE IF NOT EXISTS salla_invites (token TEXT PRIMARY KEY, by TEXT NOT NULL, client TEXT, exp INTEGER NOT NULL, used TEXT);
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL, pw TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'buyer', clients TEXT NOT NULL DEFAULT '[]', created TEXT);`);
 const hashPw = (pw, salt = crypto.randomBytes(16).toString('hex')) => salt + ':' + crypto.scryptSync(String(pw), salt, 32).toString('hex');
 const checkPw = (pw, stored) => { const [salt, h] = stored.split(':'); const a = Buffer.from(h, 'hex'), b = crypto.scryptSync(String(pw), salt, 32); return a.length === b.length && crypto.timingSafeEqual(a, b); };
@@ -134,6 +135,38 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { console.error('salla webhook', e.message); }
       return send(res, 200, { ok: true });
     }
+    // رابط يفتحه صاحب المتجر (العميل) بنفسه ليوافق على ربط متجره، بدون حساب على audit
+    const mInv = p.match(/^\/salla\/connect\/([a-f0-9]{32})$/);
+    if (mInv) {
+      const inv = db.prepare('SELECT * FROM salla_invites WHERE token=?').get(mInv[1]);
+      if (!inv || inv.used || inv.exp < Date.now() || !S.configured()) { res.writeHead(302, { Location: '/salla-connected.html?' + new URLSearchParams({ ok: '0', msg: !inv ? 'الرابط غير صحيح' : inv.used ? 'تم استخدام هذا الرابط من قبل' : 'انتهت صلاحية الرابط، اطلب رابطًا جديدًا' }) }); return res.end(); }
+      const st = S.newState(); oauthStates.set(st, { p: 'salla', invite: inv.token, exp: Date.now() + 30 * 60000 });
+      res.writeHead(302, { Location: S.authUrl(st) }); return res.end();
+    }
+    if (p === '/api/oauth/salla/callback') {
+      const st = oauthStates.get(q.get('state')); oauthStates.delete(q.get('state'));
+      const lu = sessionUser(req), inv = st?.invite ? db.prepare('SELECT * FROM salla_invites WHERE token=?').get(st.invite) : null;
+      const back = (ok, msg, name) => { res.writeHead(302, { Location: inv ? '/salla-connected.html?' + new URLSearchParams({ ok: ok ? '1' : '0', msg: msg || '', store: name || '' })
+        : '/#settings?' + new URLSearchParams({ conn: 'salla', ok: ok ? '1' : '0', msg: msg || '' }) }); res.end(); };
+      if (!st || st.p !== 'salla' || st.exp < Date.now() || (inv ? (inv.used || inv.exp < Date.now()) : (!lu || st.u !== lu.id))) return back(false, 'انتهت مهلة الربط، حاول مرة أخرى');
+      const by = inv ? inv.by : lu.id;
+      try {
+        const data = await S.exchange(q); connStore.set('salla:' + data.merchantId, data, by);
+        audit(req, by, 'platform_connect', { platform: 'salla', name: data.name || data.merchantId, via: inv ? 'client_link' : 'admin' }, inv?.client || null);
+        if (inv) {
+          db.prepare('UPDATE salla_invites SET used=? WHERE token=?').run(new Date().toISOString(), inv.token);
+          const row = inv.client && db.prepare('SELECT data FROM docs WHERE path=?').get('clients/' + inv.client);
+          if (row) { // يُربط المتجر بالعميل الذي أُنشئ له الرابط مباشرة
+            const c = JSON.parse(row.data); const before = { ...c };
+            if (!c.salla?.merchantId) { c.salla = { merchantId: data.merchantId, name: data.name || '', domain: data.domain || '', currency: data.currency || null, fx: 1 };
+              db.prepare('UPDATE docs SET data=? WHERE path=?').run(JSON.stringify(c), 'clients/' + inv.client); bump();
+              auditDoc(req, { id: by }, 'clients', inv.client, before, c);
+              syncClient({ db, P, connStore, bump, clientId: inv.client, month: new Date().toISOString().slice(0, 7), by: 'system', onSynced }).catch(e => console.error('salla first sync', e.message)); }
+          }
+        }
+        return back(true, '', data.name);
+      } catch (e) { console.error('oauth salla', e.message); audit(req, by, 'platform_connect_failed', { platform: 'salla', error: String(e.message).slice(0, 200) }); return back(false, e.message); }
+    }
     if (p.startsWith('/api/')) {
       const me = sessionUser(req); if (!me) return send(res, 401, { error: 'login required' });
       if (p === '/api/me') return send(res, 200, pub(me));
@@ -231,18 +264,21 @@ const server = http.createServer(async (req, res) => {
           return send(res, n ? 200 : 404, n ? { ok: true } : { error: 'not found' });
         }
       }
+      if (p === '/api/salla/invite' && req.method === 'POST') {
+        if (me.role !== 'admin') return send(res, 403, { error: 'admins only' });
+        if (!S.configured()) return send(res, 400, { error: 'أدخل Client ID وSecret لتطبيق سلة أولًا' });
+        const b = await body(req); const cid = b.clientId && db.prepare('SELECT 1 FROM docs WHERE path=?').get('clients/' + b.clientId) ? String(b.clientId) : null;
+        const token = crypto.randomBytes(16).toString('hex'), exp = Date.now() + 7 * 864e5;
+        db.prepare('INSERT INTO salla_invites(token,by,client,exp) VALUES(?,?,?,?)').run(token, me.id, cid, exp);
+        db.prepare('DELETE FROM salla_invites WHERE exp < ?').run(Date.now() - 30 * 864e5);
+        audit(req, me.id, 'salla_invite', {}, cid);
+        return send(res, 200, { url: `${(process.env.PUBLIC_URL || 'https://audit.mahmoudbedier.com').replace(/\/$/, '')}/salla/connect/${token}`, exp });
+      }
       if (p === '/api/connect/salla') {
         if (me.role !== 'admin') return send(res, 403, { error: 'الربط متاح للمدير فقط' });
         if (!S.configured()) return send(res, 400, { error: 'لم يتم إدخال Client ID لتطبيق سلة' });
         const st = S.newState(); oauthStates.set(st, { p: 'salla', u: me.id, exp: Date.now() + 15 * 60000 });
         res.writeHead(302, { Location: S.authUrl(st) }); return res.end();
-      }
-      if (p === '/api/oauth/salla/callback') {
-        const st = oauthStates.get(q.get('state')); oauthStates.delete(q.get('state'));
-        const back = (ok, msg) => { res.writeHead(302, { Location: '/#settings?' + new URLSearchParams({ conn: 'salla', ok: ok ? '1' : '0', msg: msg || '' }) }); res.end(); };
-        if (!st || st.p !== 'salla' || st.exp < Date.now() || st.u !== me.id) return back(false, 'انتهت مهلة الربط، حاول مرة أخرى');
-        try { const data = await S.exchange(q); connStore.set('salla:' + data.merchantId, data, me.id); audit(req, me.id, 'platform_connect', { platform: 'salla', name: data.name || data.merchantId }); return back(true); }
-        catch (e) { console.error('oauth salla', e.message); audit(req, me.id, 'platform_connect_failed', { platform: 'salla', error: String(e.message).slice(0, 200) }); return back(false, e.message); }
       }
       const mConnect = p.match(/^\/api\/connect\/(meta|tiktok|snapchat)$/);
       if (mConnect) {

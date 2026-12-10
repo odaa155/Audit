@@ -1,5 +1,5 @@
 // Platform connections (admin): OAuth app credentials + connect/reconnect per platform.
-import { $, el, icon, api, toast, confirmDialog, platChip, busy, PMAP, notice, timeAgo } from "../lib.js";
+import { $, el, icon, api, toast, confirmDialog, platChip, busy, PMAP, notice, timeAgo, sallaInvite } from "../lib.js";
 
 const PL = [
   { k: "meta", id: "META_APP_ID", sec: "META_APP_SECRET", idL: "App ID", secL: "App Secret",
@@ -91,13 +91,15 @@ async function sallaCard(s) {
     el("div", { class: "form-grid" }, el("label", { class: "field", for: iid.id }, "Client ID", iid), el("label", { class: "field", for: isec.id }, "Client Secret", isec)),
     el("div", { class: "actions" }, save,
       ready ? el("a", { href: "/api/connect/salla", class: "btn" }, icon("link", "ic sm"), "ربط متجر سلة") : null,
+      ready ? (() => { const b = el("button", { type: "button", class: "btn" }, icon("send", "ic sm"), "رابط ربط لصاحب المتجر"); b.addEventListener("click", () => busy(b, async () => { try { await sallaInvite(null, b.closest("section")); } catch (e) { toast(e.message, "bad"); } })); return b; })() : null,
       ready || wv.set ? el("button", { class: "btn-danger", type: "button", onclick: () => reset({ k: "salla" }) }, "مسح الإعدادات") : null),
     el("div", { style: "display:grid;gap:8px" }, el("h3", {}, "المتاجر المربوطة"), list),
     el("details", { class: "more" }, el("summary", {}, "كيف أنشئ تطبيق سلة وأحصل على Client ID؟"), el("ol", { class: "steps" },
       el("li", {}, "ادخل إلى portal.salla.partners وسجّل حساب شريك (مجاني)، ثم My Apps ← Create App واختر Private App (تطبيق خاص)."),
       el("li", {}, "في App Scopes اختر صلاحية القراءة فقط (Read) للطلبات Orders ولبيانات المتجر Store/Settings."),
       el("li", {}, "في App Settings اختر طريقة الربط Custom Mode، والصق Callback URL الموضح أعلاه في OAuth Redirect URL."),
-      el("li", {}, "انسخ Client ID وClient Secret وأدخلهما هنا، ثم اضغط \"ربط متجر سلة\" وسجّل الدخول بحساب المتجر (أو بحساب موظف له صلاحية)."),
+      el("li", {}, "انسخ Client ID وClient Secret وأدخلهما هنا."),
+      el("li", {}, "المتجر ملك العميل: من الحسابات والعملاء اضغط \"رابط ربط لصاحب المتجر\" وأرسله له؛ يوافق من حسابه في سلة ويُربط المتجر بالعميل تلقائيًا. لو صلاحيتك على المتجر تسمح بتثبيت التطبيقات، تقدر تضغط \"ربط متجر سلة\" بنفسك."),
       el("li", {}, "كرر \"ربط متجر سلة\" لكل متجر عميل، ثم من الحسابات والعملاء اختر متجر كل عميل."))),
     el("details", { class: "more" }, el("summary", {}, "طريقة بديلة: Easy Mode (عبر Webhook)"),
       el("p", { class: "muted small" }, "إذا اخترت Easy Mode في تطبيق سلة، ترسل سلة توكن المتجر تلقائيًا عند تثبيت التطبيق على المتجر. الصق الرابط التالي في Webhook URL، وانسخ Webhook Secret من إعدادات التطبيق والصقه هنا."),
