@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>audit — knowledge graph</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#2a2f3a;--fg:#e6e8ee;--mute:#8a92a6;--acc:#6aa8ff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#app{display:grid;grid-template-columns:270px 1fr 330px;height:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:14px;overflow:auto}
+#info{border-right:0;border-left:1px solid var(--line)}
+h1{font-size:15px;margin:0 0 2px}h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:18px 0 6px}
+.sub{color:var(--mute);font-size:12px}
+input[type=search]{width:100%;padding:7px 9px;border-radius:6px;border:1px solid var(--line);background:#0f1115;color:var(--fg)}
+label{display:flex;align-items:center;gap:7px;padding:2px 0;cursor:pointer}
+.sw{width:10px;height:10px;border-radius:50%;flex:none}
+.n{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;height:100%;cursor:grab}
+#stage{position:relative;overflow:hidden}
+#hint{position:absolute;left:12px;bottom:10px;color:var(--mute);font-size:12px;pointer-events:none}
+.kv{color:var(--mute)}.big{font-size:15px;font-weight:600;word-break:break-all}
+ul{list-style:none;margin:0;padding:0}li{padding:3px 0;border-bottom:1px solid #20242d;cursor:pointer;word-break:break-all}li:hover{color:var(--acc)}
+.t{display:inline-block;min-width:62px;color:var(--mute);font-size:11px}
+button{background:#232833;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 9px;cursor:pointer}button:hover{border-color:var(--acc)}
+.row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+</style></head><body>
+<div id="app">
+<aside>
+  <h1>audit · knowledge graph</h1>
+  <div class="sub" id="stats"></div>
+  <h2>Search</h2>
+  <input type="search" id="q" placeholder="function, file, route, table…">
+  <h2>Colour</h2>
+  <div class="row"><button data-color="community">by community</button><button data-color="kind">by kind</button></div>
+  <h2 id="legendTitle">Communities</h2><div id="legend"></div>
+  <h2>Show node kinds</h2><div id="kinds"></div>
+  <h2>Layout</h2>
+  <div class="row"><button id="fit">Fit</button><button id="reheat">Re-layout</button><button id="labels">Labels: auto</button></div>
+</aside>
+<div id="stage"><canvas id="c"></canvas><div id="hint">Drag nodes · scroll to zoom · drag background to pan · click a node for its connections</div></div>
+<aside id="info"><div class="sub">Click a node to see what it connects to.</div></aside>
+</div>
+<script>
+const DATA = /*__DATA__*/null;
+const PAL = ["#6aa8ff","#ff8a65","#7bd88f","#f6c85f","#c792ea","#4dd0e1","#f07178","#a3be8c","#ffb86c","#82aaff","#e5c07b","#b4befe"];
+const KIND_COLOR = {file:"#6aa8ff",function:"#7bd88f",route:"#f6c85f",table:"#ff8a65",collection:"#ffb86c",external:"#f07178",library:"#8a92a6"};
+const nodes = DATA.nodes.map(n => ({...n}));
+const byId = new Map(nodes.map(n => [n.id, n]));
+const edges = DATA.edges.map(e => ({...e, s: byId.get(e.from), t: byId.get(e.to)})).filter(e => e.s && e.t);
+const comms = [...new Set(nodes.map(n => n.community))].sort();
+const commColor = Object.fromEntries(comms.map((c, i) => [c, PAL[i % PAL.length]]));
+const kinds = [...new Set(nodes.map(n => n.kind))];
+const shown = new Set(kinds.filter(k => k !== "library"));
+let colorMode = "community", labelMode = 0, selected = null, query = "";
+const adj = new Map(nodes.map(n => [n.id, new Set()]));
+for (const e of edges) { adj.get(e.from).add(e.to); adj.get(e.to).add(e.from); }
+const color = n => colorMode === "kind" ? KIND_COLOR[n.kind] : commColor[n.community];
+const radius = n => (n.kind === "file" ? 6 : n.kind === "route" || n.kind === "table" || n.kind === "external" ? 5 : 3.2) + Math.sqrt(n.degree || 0) * 1.25;
+
+// initial positions: communities on a circle
+comms.forEach((c, i) => { const a = i / comms.length * Math.PI * 2; nodes.filter(n => n.community === c).forEach(n => { n.x = Math.cos(a) * 420 + (Math.random() - .5) * 160; n.y = Math.sin(a) * 420 + (Math.random() - .5) * 160; n.vx = n.vy = 0; }); });
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W = 0, H = 0, dpr = 1, view = {x: 0, y: 0, k: .55};
+function resize() { const r = cv.parentElement.getBoundingClientRect(); dpr = devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * dpr; cv.height = H * dpr; }
+addEventListener("resize", () => { resize(); draw(); }); resize();
+
+const visible = n => shown.has(n.kind);
+let alpha = 1;
+function tick() {
+  const vs = nodes.filter(visible), ve = edges.filter(e => visible(e.s) && visible(e.t));
+  // repulsion (grid-bucketed)
+  const cell = 120, grid = new Map();
+  for (const n of vs) { const k = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell); (grid.get(k) || grid.set(k, []).get(k)).push(n); }
+  for (const n of vs) { const gx = Math.floor(n.x / cell), gy = Math.floor(n.y / cell);
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (const m of grid.get((gx + dx) + "," + (gy + dy)) || []) {
+      if (m === n) continue; let x = n.x - m.x, y = n.y - m.y, d2 = x * x + y * y || .01; if (d2 > 90000) continue;
+      const f = 900 / d2 * alpha; n.vx += x * f / Math.sqrt(d2); n.vy += y * f / Math.sqrt(d2); } }
+  for (const e of ve) { const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.hypot(x, y) || 1;
+    const L = e.type === "defines" ? 38 : 90, f = (d - L) / d * .04 * alpha; e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f; }
+  // community gravity
+  const cen = {}; for (const n of vs) { const c = cen[n.community] || (cen[n.community] = {x: 0, y: 0, n: 0}); c.x += n.x; c.y += n.y; c.n++; }
+  for (const n of vs) { const c = cen[n.community]; n.vx += (c.x / c.n - n.x) * .004 * alpha - n.x * .0015 * alpha; n.vy += (c.y / c.n - n.y) * .004 * alpha - n.y * .0015 * alpha; }
+  for (const n of vs) { if (n === drag) continue; n.vx *= .82; n.vy *= .82; n.x += n.vx; n.y += n.vy; }
+  alpha = Math.max(alpha * .992, .02);
+}
+const toScreen = (x, y) => [(x * view.k + view.x) + W / 2, (y * view.k + view.y) + H / 2];
+const toWorld = (sx, sy) => [((sx - W / 2) - view.x) / view.k, ((sy - H / 2) - view.y) / view.k];
+const matches = n => query && (n.label.toLowerCase().includes(query) || (n.file || "").toLowerCase().includes(query));
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  ctx.translate(W / 2 + view.x, H / 2 + view.y); ctx.scale(view.k, view.k);
+  const focus = selected ? adj.get(selected.id) : null;
+  const dim = n => (selected && n !== selected && !focus.has(n.id)) || (query && !matches(n) && !(selected && (n === selected || focus.has(n.id))));
+  ctx.lineWidth = 1 / view.k;
+  for (const e of edges) { if (!visible(e.s) || !visible(e.t)) continue;
+    const hot = selected && (e.s === selected || e.t === selected);
+    ctx.strokeStyle = hot ? (e.s === selected ? "rgba(106,168,255,.9)" : "rgba(246,200,95,.9)") : (selected || query) ? "rgba(120,130,150,.06)" : e.type === "defines" ? "rgba(120,130,150,.10)" : "rgba(120,130,150,.22)";
+    ctx.lineWidth = (hot ? 1.6 : 1) / view.k;
+    ctx.beginPath(); ctx.moveTo(e.s.x, e.s.y); ctx.lineTo(e.t.x, e.t.y); ctx.stroke();
+    if (hot) { const a = Math.atan2(e.t.y - e.s.y, e.t.x - e.s.x), r = radius(e.t) + 2, x = e.t.x - Math.cos(a) * r, y = e.t.y - Math.sin(a) * r, s = 6 / view.k;
+      ctx.fillStyle = ctx.strokeStyle; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(a - .4) * s, y - Math.sin(a - .4) * s); ctx.lineTo(x - Math.cos(a + .4) * s, y - Math.sin(a + .4) * s); ctx.fill(); } }
+  for (const n of nodes) { if (!visible(n)) continue; const d = dim(n);
+    ctx.globalAlpha = d ? .15 : 1; ctx.fillStyle = color(n); ctx.beginPath();
+    const r = radius(n);
+    if (n.kind === "file") ctx.rect(n.x - r, n.y - r, r * 2, r * 2);
+    else if (n.kind === "route") { ctx.moveTo(n.x, n.y - r * 1.2); ctx.lineTo(n.x + r * 1.2, n.y); ctx.lineTo(n.x, n.y + r * 1.2); ctx.lineTo(n.x - r * 1.2, n.y); }
+    else if (n.kind === "table" || n.kind === "collection") { ctx.moveTo(n.x - r, n.y + r); ctx.lineTo(n.x + r, n.y + r); ctx.lineTo(n.x, n.y - r * 1.1); }
+    else ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (n === selected || matches(n)) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2 / view.k; ctx.stroke(); }
+    const showLabel = labelMode === 1 || (labelMode === 0 && (n.kind !== "function" || n.degree >= 9 || view.k > 1.3)) || n === selected || (focus && focus.has(n.id)) || matches(n);
+    if (showLabel && labelMode !== 2 && !d) { ctx.fillStyle = "#e6e8ee"; ctx.font = `${(n.kind === "function" ? 10 : 11.5) / Math.max(view.k, .6)}px system-ui`; ctx.fillText(n.label, n.x + r + 3 / view.k, n.y + 3.5 / view.k); }
+  }
+  ctx.globalAlpha = 1;
+}
+function loop() { if (alpha > .021 || drag) tick(); draw(); requestAnimationFrame(loop); }
+
+// interaction
+let drag = null, pan = null, moved = false;
+const hit = (sx, sy) => { const [x, y] = toWorld(sx, sy); let best = null, bd = 1e9; for (const n of nodes) { if (!visible(n)) continue; const d = Math.hypot(n.x - x, n.y - y); if (d < radius(n) + 6 / view.k && d < bd) { bd = d; best = n; } } return best; };
+cv.addEventListener("mousedown", ev => { const r = cv.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top; moved = false;
+  const n = hit(sx, sy); if (n) { drag = n; alpha = Math.max(alpha, .3); } else pan = {sx, sy, x: view.x, y: view.y}; cv.style.cursor = "grabbing"; });
+addEventListener("mousemove", ev => { const r = cv.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  if (drag) { const [x, y] = toWorld(sx, sy); drag.x = x; drag.y = y; drag.vx = drag.vy = 0; moved = true; }
+  else if (pan) { view.x = pan.x + sx - pan.sx; view.y = pan.y + sy - pan.sy; moved = true; }
+  else cv.style.cursor = hit(sx, sy) ? "pointer" : "grab"; });
+addEventListener("mouseup", ev => { if (!moved && ev.target === cv) { const r = cv.getBoundingClientRect(); select(hit(ev.clientX - r.left, ev.clientY - r.top)); } drag = null; pan = null; cv.style.cursor = "grab"; });
+cv.addEventListener("wheel", ev => { ev.preventDefault(); const r = cv.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top; const [wx, wy] = toWorld(sx, sy);
+  view.k = Math.min(6, Math.max(.12, view.k * Math.exp(-ev.deltaY * .0015))); view.x = sx - W / 2 - wx * view.k; view.y = sy - H / 2 - wy * view.k; }, {passive: false});
+
+const esc = s => String(s).replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+function select(n) {
+  selected = n; const box = document.getElementById("info");
+  if (!n) { box.innerHTML = '<div class="sub">Click a node to see what it connects to.</div>'; return; }
+  const out = edges.filter(e => e.s === n), inn = edges.filter(e => e.t === n);
+  const li = (e, other) => `<li data-id="${esc(other.id)}"><span class="t">${esc(e.type)}</span>${esc(other.label)}${other.kind === "function" ? ` <span class="kv">· ${esc(other.file)}</span>` : ""}</li>`;
+  box.innerHTML = `<div class="kv">${esc(n.kind)} · ${esc(n.community)}</div><div class="big">${esc(n.label)}</div>
+    ${n.file ? `<div class="kv">${esc(n.file)}${n.line ? ":" + n.line : ""}${n.loc ? ` · ${n.loc} lines` : ""}</div>` : ""}${n.host ? `<div class="kv">${esc(n.host)}</div>` : ""}
+    <div class="kv">degree ${n.degree}</div>
+    <h2>Outgoing (${out.length})</h2><ul>${out.map(e => li(e, e.t)).join("") || '<li class="kv">none</li>'}</ul>
+    <h2>Incoming (${inn.length})</h2><ul>${inn.map(e => li(e, e.s)).join("") || '<li class="kv">none</li>'}</ul>`;
+  box.querySelectorAll("li[data-id]").forEach(el => el.onclick = () => { const m = byId.get(el.dataset.id); if (!visible(m)) { shown.add(m.kind); buildKinds(); } select(m); center(m); });
+}
+function center(n) { view.x = -n.x * view.k; view.y = -n.y * view.k; }
+function fit() { const vs = nodes.filter(visible); if (!vs.length) return; const xs = vs.map(n => n.x), ys = vs.map(n => n.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  view.k = Math.min(W / (x1 - x0 + 120), H / (y1 - y0 + 120), 2); view.x = -(x0 + x1) / 2 * view.k; view.y = -(y0 + y1) / 2 * view.k; }
+
+// sidebar
+const count = (k, v) => nodes.filter(n => n[k] === v).length;
+document.getElementById("stats").textContent = `${nodes.length} nodes · ${edges.length} edges`;
+function buildLegend() {
+  const box = document.getElementById("legend"); document.getElementById("legendTitle").textContent = colorMode === "kind" ? "Kinds" : "Communities";
+  const items = colorMode === "kind" ? kinds.map(k => [k, KIND_COLOR[k], count("kind", k)]) : comms.map(c => [c, commColor[c], count("community", c)]);
+  box.innerHTML = items.map(([k, c, n]) => `<label data-k="${esc(k)}"><span class="sw" style="background:${c}"></span>${esc(k)}<span class="n">${n}</span></label>`).join("");
+  box.querySelectorAll("label").forEach(l => l.onclick = () => { query = ""; document.getElementById("q").value = ""; const k = l.dataset.k;
+    selected = null; const vs = nodes.filter(n => (colorMode === "kind" ? n.kind : n.community) === k);
+    if (vs.length) { const x = vs.reduce((s, n) => s + n.x, 0) / vs.length, y = vs.reduce((s, n) => s + n.y, 0) / vs.length; view.k = 1; view.x = -x; view.y = -y; } });
+}
+function buildKinds() {
+  const box = document.getElementById("kinds");
+  box.innerHTML = kinds.map(k => `<label><input type="checkbox" data-k="${k}" ${shown.has(k) ? "checked" : ""}><span class="sw" style="background:${KIND_COLOR[k]}"></span>${k}<span class="n">${count("kind", k)}</span></label>`).join("");
+  box.querySelectorAll("input").forEach(i => i.onchange = () => { i.checked ? shown.add(i.dataset.k) : shown.delete(i.dataset.k); alpha = .6; });
+}
+document.querySelectorAll("[data-color]").forEach(b => b.onclick = () => { colorMode = b.dataset.color; buildLegend(); });
+document.getElementById("q").oninput = ev => { query = ev.target.value.trim().toLowerCase(); const m = nodes.filter(n => visible(n) && matches(n)); if (m.length === 1) { select(m[0]); center(m[0]); } };
+document.getElementById("fit").onclick = fit;
+document.getElementById("reheat").onclick = () => { alpha = 1; };
+document.getElementById("labels").onclick = ev => { labelMode = (labelMode + 1) % 3; ev.target.textContent = "Labels: " + ["auto", "all", "off"][labelMode]; };
+buildLegend(); buildKinds();
+for (let i = 0; i < 350; i++) tick(); fit(); loop();
+</script></body></html>
