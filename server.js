@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as P from './platforms.js';
 import * as S from './salla.js';
 import { syncClient, startAutoSync } from './sync.js';
+import { syncEdits } from './edits-sync.js';
 import { createTelegram } from './telegram.js';
 
 const PORT = process.env.PORT || 3000;
@@ -50,6 +51,12 @@ const getSetting = k => { const r = db.prepare('SELECT v FROM settings WHERE k=?
 P.setConfigSource(getSetting); S.setConfigSource(getSetting);
 const tg = createTelegram({ db, getSetting, getUser });
 const onSynced = (clientId, month, results) => { if (month === new Date().toISOString().slice(0, 7) || month === new Date(Date.now() - 864e5).toISOString().slice(0, 7)) return tg.runClient(clientId, results).catch(e => console.error('tg alerts', e.message)); };
+// استيراد التعديلات عند الطلب: إذا ضغط أكثر من زميل في نفس الوقت يشتركون في نفس الاستيراد
+const editSyncs = new Map();
+const syncEditsNow = clientId => {
+  if (!editSyncs.has(clientId)) editSyncs.set(clientId, syncEdits({ db, P, connStore, bump, clientId }).finally(() => editSyncs.delete(clientId)));
+  return editSyncs.get(clientId);
+};
 const pub = u => ({ id: u.id, name: u.name, role: u.role, clients: u.clients });
 const bump = () => db.prepare(`UPDATE meta SET v = v + 1 WHERE k='version'`).run();
 const version = () => db.prepare(`SELECT v FROM meta WHERE k='version'`).get().v;
@@ -301,6 +308,13 @@ const server = http.createServer(async (req, res) => {
         if (me.role !== 'admin' && !me.clients.includes(clientId)) return send(res, 403, { error: 'ليس لديك صلاحية على هذا العميل' });
         try { return send(res, 200, await syncClient({ db, P, connStore, bump, clientId, month, by: me.id, onSynced })); }
         catch (e) { console.error('sync', clientId, e.message); return send(res, 500, { error: e.message }); }
+      }
+      if (p === '/api/sync-edits' && req.method === 'POST') {
+        const { clientId } = await body(req);
+        if (!clientId) return send(res, 400, { error: 'clientId' });
+        if (me.role !== 'admin' && !me.clients.includes(clientId)) return send(res, 403, { error: 'ليس لديك صلاحية على هذا العميل' });
+        try { return send(res, 200, await syncEditsNow(clientId)); }
+        catch (e) { console.error('sync-edits', clientId, e.message); return send(res, 500, { error: e.message }); }
       }
       if (p === '/api/mcp' && req.method === 'POST') {
         const { tool, input } = await body(req);
