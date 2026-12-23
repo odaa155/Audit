@@ -1,7 +1,7 @@
 // Change log: what each media buyer changed on the ad accounts, so teammates see it instantly.
-import { $, el, icon, dayLabel, platChip, lsGet, lsSet, nowLocalInput, emptyState, fillPlatSelect, openDialog, closeDialog, confirmDialog, addDays, fmt0, fmt2, div, PMAP } from "../lib.js";
+import { $, el, icon, api, toast, dayLabel, platChip, lsGet, lsSet, nowLocalInput, emptyState, fillPlatSelect, openDialog, closeDialog, confirmDialog, addDays, fmt0, fmt2, div, PMAP } from "../lib.js";
 import { openTask } from "./tasks.js";
-import { state, client, nameOf, guard, safe, isNewEdit, isSystemEdit } from "../store.js";
+import { state, client, nameOf, guard, safe, isNewEdit, isSystemEdit, mcpErrorText } from "../store.js";
 const whoKey = e => e.authorId || (e.authorName ? "ext:" + e.authorName : "");
 const whoName = e => e.authorId ? nameOf(e.authorId) : (e.authorName || "المنصة");
 
@@ -22,9 +22,32 @@ export function init() {
   $("openEdit").addEventListener("click", () => { $("eAt").value = nowLocalInput(); renderEditAccSelect(); openDialog("editDlg"); });
   $("editForm").addEventListener("submit", submit);
   $("markSeen").addEventListener("click", markSeen);
+  $("refreshEdits").addEventListener("click", refreshEdits);
 }
 
-export function render() { renderEdits(); renderEditAccSelect(); }
+export function render() { renderEdits(); renderEditAccSelect(); renderRefreshBtn(); }
+
+// ---------- import new edits from the platforms now, instead of waiting for the 3-hourly import ----------
+const IMPORT_PLATFORMS = ["meta", "snapchat"]; // platforms with an activity log on the server (edits-sync.js)
+let refreshing = false;
+function renderRefreshBtn() {
+  const btn = $("refreshEdits"), linked = (client()?.accounts || []).some(a => a.via === "api" && IMPORT_PLATFORMS.includes(a.platform));
+  btn.disabled = refreshing || !linked || !state.canWrite;
+  btn.classList.toggle("loading", refreshing);
+  btn.title = linked ? "استيراد أحدث التعديلات من Meta وSnapchat الآن" : "اربط حساب Meta أو Snapchat بالعميل أولًا (من صفحة الحسابات والعملاء)";
+}
+async function refreshEdits() {
+  const c = client(); if (!c || refreshing) return;
+  refreshing = true; renderRefreshBtn();
+  try {
+    const { added, results } = await api("/api/sync-edits", { method: "POST", body: JSON.stringify({ clientId: c.id }) });
+    const failed = results.filter(r => !r.ok);
+    if (added) toast(`${c.name}: تمت إضافة ${added} تعديل جديد`, "good");
+    else if (!failed.length) toast(`${c.name}: لا توجد تعديلات جديدة`, "good");
+    for (const m of new Set(failed.map(r => mcpErrorText(r, PMAP[r.platform]?.label || r.platform)))) toast(m, "bad");
+  } catch (e) { toast(e.message, "bad"); }
+  refreshing = false; renderRefreshBtn();
+}
 
 export function renderEditAccSelect() {
   const sel = $("eAcc"), p = $("ePlat").value, c = client(); const keep = sel.value;
